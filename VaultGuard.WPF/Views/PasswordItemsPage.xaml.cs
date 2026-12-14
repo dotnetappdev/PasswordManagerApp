@@ -509,6 +509,31 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
         _ => type.ToString(),
     };
 
+    /// <summary>
+    /// After an item is saved: reload the list with fresh objects (see PasswordItemsViewModel.ReloadAfterSaveAsync)
+    /// and select the reloaded item, which redraws the details pane from what was saved.
+    /// </summary>
+    private async Task ReloadAfterSaveAsync(int itemId)
+    {
+        if (_viewModel == null) return;
+        await _viewModel.ReloadAfterSaveAsync();
+        var fresh = _viewModel.PasswordItems.FirstOrDefault(p => p.Id == itemId);
+        var list = GetElement<ListView>("ItemsList");
+        if (fresh == null)
+        {
+            // No longer in this view (e.g. moved to another category): don't keep showing the old copy.
+            _selectedItem = null;
+            return;
+        }
+        _selectedItem = fresh;
+        if (list != null)
+        {
+            list.SelectedItem = fresh; // SelectionChanged shows (and decrypts) the details
+            list.ScrollIntoView(fresh);
+        }
+        else ShowItemDetails(fresh);
+    }
+
     /// <summary>Selects (and scrolls to) an item as soon as the list has loaded it — used by Quick Access "Open".</summary>
     public void SelectItemWhenLoaded(int itemId)
     {
@@ -1807,23 +1832,7 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
 
             await dialog.ShowAsync();
             if (dialog.Result != null)
-            {
-                if (_viewModel != null)
-                {
-                    await _viewModel.RefreshAsync();
-                }
-
-                // Re-load item details from fresh data source if possible
-                if (_viewModel != null)
-                {
-                    var fresh = _viewModel.PasswordItems?.FirstOrDefault(pi => pi.Id == item.Id);
-                    if (fresh != null)
-                    {
-                        _selectedItem = fresh;
-                        ShowItemDetails(fresh);
-                    }
-                }
-            }
+                await ReloadAfterSaveAsync(item.Id);
         }
         catch (Exception ex)
         {
@@ -2318,11 +2327,12 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
 
             var dialog = new Dialogs.AddPasswordDialog(_serviceProvider, _selectedItem, false);
             ConfigureDialogForCentering(dialog);
-            var result = await dialog.ShowAsync();
+            await dialog.ShowAsync();
 
-            if (result == ModernWpf.Controls.ContentDialogResult.Primary)
+            // The dialog closes itself after saving, so check what it saved rather than which button closed it.
+            if (dialog.Result != null)
             {
-                // Refresh the view after editing
+                await ReloadAfterSaveAsync(dialog.Result.Id);
                 await ShowTemporaryMessageAsync("Item updated successfully");
             }
         }
