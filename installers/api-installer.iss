@@ -58,7 +58,7 @@ Name: "generatecert"; Description: "Generate HTTPS development certificate"; Gro
 ; Note: Run 'dotnet publish -c Release' before building installer
 Source: "..\VaultGuard.API\bin\Release\net10.0\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Configuration template
-Source: "config\appsettings.json.template"; DestDir: "{app}"; DestName: "appsettings.json"; Flags: onlyifdoesntexist confirmoverwrite
+Source: "config\appsettings.json.template"; DestDir: "{app}"; DestName: "appsettings.json"; Flags: onlyifdoesntexist uninsneveruninstall confirmoverwrite
 
 [Dirs]
 Name: "{app}\logs"; Permissions: users-modify
@@ -97,6 +97,11 @@ Filename: "sc"; Parameters: "delete ""VaultGuardAPI"""; Flags: runhidden; Tasks:
 ; Remove firewall rules
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""Vault Guard API HTTPS"""; Flags: runhidden; Tasks: createfirewall
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""Vault Guard API HTTP"""; Flags: runhidden; Tasks: createfirewall
+
+; Detect an existing install, remove it first and keep the user's data (see RemovePreviousVersion.iss).
+#define UpgradeAppId "{B8E3C9F1-5D2A-4B3C-8F9E-1A2B3C4D5E6F}"
+#define UpgradeExeName "VaultGuard.API.exe"
+#include "..\installer\RemovePreviousVersion.iss"
 
 [Code]
 var
@@ -358,12 +363,16 @@ begin
       Result := 'Installation cancelled. .NET 10 runtime is required to run this application.';
     end;
   end;
+
+  // Remove the installed version only once everything above is OK (cancelling keeps the old app).
+  if Result = '' then
+    VgRemovePreviousVersions();
 end;
 
 function InitializeUninstall(): Boolean;
 begin
   Result := True;
-  if MsgBox('Do you want to remove the database and all stored data?', mbConfirmation, MB_YESNO) = IDYES then
+  if (not UninstallSilent()) and (SuppressibleMsgBox('Do you want to remove the database and all stored data?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES) then
   begin
     { User confirmed removal of data }
     DelTree(ExpandConstant('{app}\*.db'), False, True, False);

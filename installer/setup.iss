@@ -59,7 +59,7 @@ Name: "startupicon"; Description: "Launch {#MyAppName} when Windows starts"; Gro
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Dirs]
-Name: "{userappdata}\VaultGuard"; Permissions: users-full
+Name: "{userappdata}\VaultGuard"; Permissions: users-full; Flags: uninsneveruninstall
 
 [Icons]
 Name: "{group}\{#MyAppName}";            Filename: "{app}\{#MyAppExeName}"
@@ -69,6 +69,12 @@ Name: "{autostartup}\{#MyAppName}";      Filename: "{app}\{#MyAppExeName}"; Task
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
+
+; Detect an existing install, remove it first and keep the user's data (see RemovePreviousVersion.iss).
+#define UpgradeAppId "{6E4A2C3B-8D1F-4E7C-A9B5-2F3D6C0E1A48}"
+#define UpgradeExeName "VaultGuard.WPF.exe"
+#define UpgradeMsiCode "{7F2B3A4C-9E5D-4F6B-B8C1-3D0E2A5F7B90}"
+#include "RemovePreviousVersion.iss"
 
 [Code]
 // ─────────────────────────────────────────────────────────────────────────────
@@ -284,4 +290,11 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
     WriteBackendSettings();
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  NeedsRestart := False;
+  VgRemovePreviousVersions();
 end;

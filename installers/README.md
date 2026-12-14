@@ -13,6 +13,25 @@ This directory contains **Inno Setup** installer scripts for the VaultGuard appl
 > **For most users the WPF installer is the right choice.**
 > The API installer is only needed when self-hosting the sync backend.
 
+
+## Upgrading over an existing install
+
+Every installer (the release EXE `installer/setup.iss`, the release MSI `installer/setup.wxs` and the scripts here)
+detects an installed copy and removes it before installing, keeping the user's data:
+
+- **What's removed:** the old program files, through the old version's own uninstaller run silently. This covers an
+  "all users" install and a "just me" install. The desktop EXE also removes a copy installed from the MSI, and the
+  MSI removes a copy installed from the EXE. The app is closed first.
+- **What's kept:** the vault database, settings and keys. The desktop app keeps them in
+  `%LocalAppData%\VaultGuard`, outside the install folder, and uninstallers only delete files they installed. Config
+  files placed in the install folder (`appsettings.json`) are marked never-uninstall.
+- **Safety net:** uninstallers of earlier versions ask "remove your data?". So the EXE installers copy the data
+  aside before running one and put back anything that went missing, without overwriting. The copy is in
+  `%LocalAppData%\VaultGuard-upgrade-backup` and is deleted once restored. Current uninstallers never ask during an
+  upgrade and default to **No**.
+
+The shared logic is in `installer/RemovePreviousVersion.iss`.
+
 ---
 
 ## Prerequisites

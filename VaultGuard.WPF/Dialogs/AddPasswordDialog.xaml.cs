@@ -661,16 +661,16 @@ public sealed partial class AddPasswordDialog : ModernWpf.Controls.ContentDialog
         // Select category
         if (_editingItem.CategoryId.HasValue)
         {
+            // The picker's Ids are fixed (1-6), not database Ids: match on the stored category's name first.
+            var storedKey = CategoryKey(_editingItem.Category?.Name);
+            int byName = -1, byId = -1;
             for (int i = 0; i < CategoryComboBox.Items.Count; i++)
             {
-                if (CategoryComboBox.Items[i] is ComboBoxItem item &&
-                    item.Tag is Category cat &&
-                    cat.Id == _editingItem.CategoryId)
-                {
-                    CategoryComboBox.SelectedIndex = i;
-                    break;
-                }
+                if (CategoryComboBox.Items[i] is not ComboBoxItem item || item.Tag is not Category cat) continue;
+                if (byName < 0 && storedKey.Length > 0 && CategoryKey(cat.Name) == storedKey) byName = i;
+                if (byId < 0 && cat.Id == _editingItem.CategoryId) byId = i;
             }
+            if (byName >= 0 || byId >= 0) CategoryComboBox.SelectedIndex = byName >= 0 ? byName : byId;
         }
 
 
@@ -1228,7 +1228,12 @@ public sealed partial class AddPasswordDialog : ModernWpf.Controls.ContentDialog
             // Set category
             if (CategoryComboBox.SelectedItem is ComboBoxItem categoryItem && categoryItem.Tag is Category category)
             {
-                item.CategoryId = category.Id;
+                // The picker's list is fixed (GetDefaultCategories), so its Ids aren't database Ids: saving one
+                // as-is failed with "FOREIGN KEY constraint failed" wherever that row doesn't exist. Use the
+                // real category with that name (created if this database has none).
+                var categoryId = await ResolveCategoryIdAsync(category, currentUserId);
+                if (item.CategoryId != categoryId) item.Category = null; // else EF keeps the old navigation's Id
+                item.CategoryId = categoryId;
             }
 
             // Attach the item to the vault chosen in the picker (via its default collection) so it always belongs to one.
@@ -1735,6 +1740,24 @@ public sealed partial class AddPasswordDialog : ModernWpf.Controls.ContentDialog
     // Matches the type-based nav items — uses the same plural names as the seeders
     // (TestDataSeeder / IdentityDataSeeder) so the type selector and the DB-backed
     // category filter never show singular/plural duplicates.
+    private static string CategoryKey(string? name) => VaultGuard.Services.Utilities.CategoryResolver.Key(name);
+
+    /// <summary>The database Id of the category with the picked one's name, creating it if missing (null if that fails).</summary>
+    private async Task<int?> ResolveCategoryIdAsync(Category picked, string userId)
+    {
+        try
+        {
+            return await VaultGuard.Services.Utilities.CategoryResolver.ResolveIdAsync(
+                _categoryService, picked.Name, userId, picked.Icon, picked.Color, picked.Id);
+        }
+        catch (Exception ex)
+        {
+            // An item without a category still saves; a wrong Id doesn't.
+            VaultGuard.Services.Logging.AppLogger.Warning("Couldn't resolve the item's category; saving without one", ex);
+            return null;
+        }
+    }
+
     private static List<Category> GetDefaultCategories() =>
     [
         new() { Id = 1, Name = "Logins",        Icon = "🔐", Color = "#3b82f6" },
