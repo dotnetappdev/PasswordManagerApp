@@ -80,7 +80,7 @@ Source: "{#PublishDir}\*"; DestDir: "{app}"; \
 
 ; Default settings template (only written if not already present so upgrades keep user settings)
 Source: "config\winui-appsettings.json.template"; DestDir: "{app}"; \
-        DestName: "appsettings.json"; Flags: onlyifdoesntexist; Components: app
+        DestName: "appsettings.json"; Flags: onlyifdoesntexist uninsneveruninstall; Components: app
 
 [Dirs]
 Name: "{app}\logs";           Permissions: users-modify
@@ -112,6 +112,12 @@ Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppFullName}"; Flags
 ; Remove auto-generated runtime files but preserve user vault data
 Type: filesandordirs; Name: "{app}\logs"
 Type: filesandordirs; Name: "{app}\plugins"
+
+; Detect an existing install, remove it first and keep the user's data (see RemovePreviousVersion.iss).
+#define UpgradeAppId "{6E4A2C3B-8D1F-4E7C-A9B5-2F3D6C0E1A48}"
+#define UpgradeExeName "VaultGuard.WPF.exe"
+#define UpgradeMsiCode "{7F2B3A4C-9E5D-4F6B-B8C1-3D0E2A5F7B90}"
+#include "..\installer\RemovePreviousVersion.iss"
 
 [Code]
 // ─────────────────────────────────────────────────────────────────────────────
@@ -297,6 +303,10 @@ begin
       Result := 'Installation cancelled — .NET 10 Desktop Runtime is required.';
     end;
   end;
+
+  // Remove the installed version only once everything above is OK (cancelling keeps the old app).
+  if Result = '' then
+    VgRemovePreviousVersions();
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -308,10 +318,8 @@ end;
 function InitializeUninstall(): Boolean;
 begin
   Result := True;
-  if MsgBox(
-       'Do you want to remove your VaultGuard settings and local vault data?' + #13#10 +
-       'Choose No to keep your data so you can restore it after reinstalling.',
-       mbConfirmation, MB_YESNO) = IDYES then
+  if (not UninstallSilent()) and (SuppressibleMsgBox('Do you want to remove your VaultGuard settings and local vault data?' + #13#10 +
+       'Choose No to keep your data so you can restore it after reinstalling.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES) then
   begin
     DelTree(ExpandConstant('{userappdata}\VaultGuard'), True, True, True);
     Log('User vault data removed.');

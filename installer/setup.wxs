@@ -18,7 +18,37 @@
            InstallerVersion="500"
            Scope="perUserOrMachine">
 
-    <MajorUpgrade DowngradeErrorMessage="A newer version of VaultGuard is already installed." />
+    <!-- An existing install is removed first, keeping the user's data: older (or the same) MSI versions by
+         MajorUpgrade, and a copy installed with the EXE installer (installer/setup.iss) by the actions below.
+         The vault database, settings and keys live in %LocalAppData%\VaultGuard, which neither installer owns,
+         so they're never removed. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of VaultGuard is already installed." />
+
+    <!-- The EXE installer's uninstall entries (AppId {6E4A2C3B-...}): "all users" (32-bit view) and "just me". -->
+    <Property Id="VG_EXE_UNINSTALL_MACHINE">
+      <RegistrySearch Root="HKLM" Bitness="always32" Type="raw" Name="UninstallString"
+                      Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\{6E4A2C3B-8D1F-4E7C-A9B5-2F3D6C0E1A48}_is1" />
+    </Property>
+    <Property Id="VG_EXE_UNINSTALL_USER">
+      <RegistrySearch Root="HKCU" Type="raw" Name="UninstallString"
+                      Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\{6E4A2C3B-8D1F-4E7C-A9B5-2F3D6C0E1A48}_is1" />
+    </Property>
+
+    <!-- Close the app (the vault is saved as it's edited), then run the EXE build's own uninstaller silently. -->
+    <CustomAction Id="VgCloseApp" Directory="ProgramFilesFolder" Execute="deferred" Impersonate="yes" Return="ignore"
+                  ExeCommand="&quot;[SystemFolder]taskkill.exe&quot; /F /T /IM VaultGuard.WPF.exe" />
+    <CustomAction Id="VgRemoveExeMachine" Directory="ProgramFilesFolder" Execute="deferred" Impersonate="no" Return="ignore"
+                  ExeCommand="[VG_EXE_UNINSTALL_MACHINE] /VERYSILENT /SUPPRESSMSGBOXES /NORESTART" />
+    <CustomAction Id="VgRemoveExeUser" Directory="ProgramFilesFolder" Execute="deferred" Impersonate="yes" Return="ignore"
+                  ExeCommand="[VG_EXE_UNINSTALL_USER] /VERYSILENT /SUPPRESSMSGBOXES /NORESTART" />
+
+    <InstallExecuteSequence>
+      <Custom Action="VgCloseApp" After="InstallInitialize"
+              Condition="(VG_EXE_UNINSTALL_MACHINE OR VG_EXE_UNINSTALL_USER) AND NOT REMOVE" />
+      <Custom Action="VgRemoveExeMachine" After="VgCloseApp" Condition="VG_EXE_UNINSTALL_MACHINE AND NOT REMOVE" />
+      <Custom Action="VgRemoveExeUser" After="VgRemoveExeMachine" Condition="VG_EXE_UNINSTALL_USER AND NOT REMOVE" />
+    </InstallExecuteSequence>
 
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 

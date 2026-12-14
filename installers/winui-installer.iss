@@ -54,7 +54,7 @@ Name: "autostart"; Description: "Start {#MyAppName} automatically when Windows s
 ; Note: Run 'dotnet publish -c Release' before building installer
 Source: "..\VaultGuard.WinUi\bin\x64\Release\net9.0-windows10.0.19041.0\win-x64\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Configuration template
-Source: "config\winui-appsettings.json.template"; DestDir: "{app}"; DestName: "appsettings.json"; Flags: onlyifdoesntexist confirmoverwrite
+Source: "config\winui-appsettings.json.template"; DestDir: "{app}"; DestName: "appsettings.json"; Flags: onlyifdoesntexist uninsneveruninstall confirmoverwrite
 
 [Dirs]
 Name: "{app}\plugins"; Permissions: users-modify
@@ -76,6 +76,11 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+
+; Detect an existing install, remove it first and keep the user's data (see RemovePreviousVersion.iss).
+#define UpgradeAppId "{A7F2B1C3-4D5E-6F7A-8B9C-0D1E2F3A4B5C}"
+#define UpgradeExeName "VaultGuard.WinUi.exe"
+#include "..\installer\RemovePreviousVersion.iss"
 
 [Code]
 var
@@ -278,12 +283,16 @@ begin
       Result := 'Installation cancelled. .NET 9 runtime is required to run this application.';
     end;
   end;
+
+  // Remove the installed version only once everything above is OK (cancelling keeps the old app).
+  if Result = '' then
+    VgRemovePreviousVersions();
 end;
 
 function InitializeUninstall(): Boolean;
 begin
   Result := True;
-  if MsgBox('Do you want to remove your application data and settings?', mbConfirmation, MB_YESNO) = IDYES then
+  if (not UninstallSilent()) and (SuppressibleMsgBox('Do you want to remove your application data and settings?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES) then
   begin
     { User confirmed removal of data }
     DelTree(ExpandConstant('{commonappdata}\{#MyAppName}'), True, True, True);
