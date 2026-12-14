@@ -295,15 +295,19 @@ public class PasswordItemsViewModel : BaseViewModel
 
     /// <summary>
     /// Reloads after an item was saved, so the list shows the change. The desktop app shares one database context,
-    /// so a plain reload hands back the very objects that were edited, and the list only redraws a row when it gets
-    /// a different object: the row kept its old title / username until the app restarted. Forgetting the tracked
-    /// objects first makes the reload build fresh ones (which are tracked again, so later edits still save).
-    /// Callers should switch to the reloaded item (by Id) rather than keep the old object.
+    /// so a plain reload hands back the very object that was edited, and the list only redraws a row when it gets
+    /// a different object: the row kept its old title / username / icon / tags. Forgetting just that item first
+    /// makes the reload build a fresh object for it (tracked again, so later edits still save); every other item
+    /// keeps its object. Callers should switch to the reloaded item (by Id) rather than keep the old object.
     /// </summary>
-    public async Task ReloadAfterSaveAsync()
+    public async Task ReloadAfterSaveAsync(int itemId)
     {
-        try { _serviceProvider.GetService<VaultGuard.DAL.VaultGuardDbContext>()?.ChangeTracker.Clear(); }
-        catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Warning("Couldn't reset tracked items before reloading", ex); }
+        try
+        {
+            if (_serviceProvider.GetService<VaultGuard.DAL.VaultGuardDbContext>() is { } db)
+                VaultGuard.Services.Utilities.TrackedItems.Forget(db, itemId);
+        }
+        catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Warning("Couldn't reset the saved item before reloading", ex); }
         await LoadPasswordItemsAsync();
     }
 

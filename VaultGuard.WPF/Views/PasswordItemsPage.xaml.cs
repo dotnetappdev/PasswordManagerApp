@@ -516,7 +516,7 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
     private async Task ReloadAfterSaveAsync(int itemId)
     {
         if (_viewModel == null) return;
-        await _viewModel.ReloadAfterSaveAsync();
+        await _viewModel.ReloadAfterSaveAsync(itemId);
         var fresh = _viewModel.PasswordItems.FirstOrDefault(p => p.Id == itemId);
         var list = GetElement<ListView>("ItemsList");
         if (fresh == null)
@@ -1916,7 +1916,7 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
                 else
                 {
                     // fallback: create in-memory tag object
-                    tag = new Tag { Id = 0, Name = tagName };
+                    tag = new Tag { Id = 0, Name = tagName, Color = VaultGuard.Services.TagService.DefaultColor };
                 }
             }
 
@@ -1936,9 +1936,14 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
                 if (detailTags != null) detailTags.ItemsSource = null;
                 if (editTagsPanel != null) editTagsPanel.ItemsSource = _selectedItem.Tags;
                 if (detailTags != null) detailTags.ItemsSource = _selectedItem.Tags;
+                await ReloadAfterSaveAsync(_selectedItem.Id); // the list row shows the item's tags too
             }
         }
-        catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Warning("Suppressed exception", ex); }
+        catch (Exception ex)
+        {
+            VaultGuard.Services.Logging.AppLogger.Warning("Adding a tag failed", ex);
+            ToastService.Instance.Error($"Couldn't add the tag: {ex.Message}");
+        }
     }
 
     private async void RemoveTagButton_Click(object sender, RoutedEventArgs e)
@@ -1967,10 +1972,15 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
                     var detailTags = GetElement<ItemsControl>("DetailTagsPanel");
                     if (editTagsPanel != null) editTagsPanel.ItemsSource = _selectedItem.Tags;
                     if (detailTags != null) detailTags.ItemsSource = _selectedItem.Tags;
+                    await ReloadAfterSaveAsync(_selectedItem.Id);
                 }
             }
         }
-        catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Warning("Suppressed exception", ex); }
+        catch (Exception ex)
+        {
+            VaultGuard.Services.Logging.AppLogger.Warning("Removing a tag failed", ex);
+            ToastService.Instance.Error($"Couldn't remove the tag: {ex.Message}");
+        }
     }
 
     private void AddCategoryButton_Click(object sender, RoutedEventArgs e)
