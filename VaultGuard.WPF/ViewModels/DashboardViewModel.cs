@@ -23,9 +23,12 @@ public class DashboardViewModel : BaseViewModel
     private bool _isCreating;
     private PasswordItem? _editItem;
     private string _selectedNavItem = "AllItems";
+    private readonly IServiceProvider _serviceProvider;
+    private string? _passwordWhenEditStarted;
 
     public DashboardViewModel(IServiceProvider serviceProvider)
     {
+        _serviceProvider = serviceProvider;
         _passwordItemService = serviceProvider.GetRequiredService<IPasswordItemService>();
         _categoryService = serviceProvider.GetRequiredService<ICategoryInterface>();
         _authService = serviceProvider.GetRequiredService<IAuthService>();
@@ -314,6 +317,7 @@ public class DashboardViewModel : BaseViewModel
         {
             // Create a working copy for editing
             EditItem = CloneItem(SelectedPasswordItem);
+            _passwordWhenEditStarted = EditItem.Password;
             IsCreating = false;
             IsEditing = true;
         }
@@ -399,6 +403,7 @@ public class DashboardViewModel : BaseViewModel
     {
         if (SelectedPasswordItem == null) return;
         EditItem = CloneItem(SelectedPasswordItem);
+        _passwordWhenEditStarted = EditItem.Password;
         IsEditing = true;
         IsCreating = false;
     }
@@ -416,7 +421,34 @@ public class DashboardViewModel : BaseViewModel
             }
             else if (IsEditing)
             {
-                saved = await _passwordItemService.UpdateAsync(EditItem);
+                // EditItem is a partial copy (no child row Ids, notes, custom fields, tags...). Saving it directly
+                // inserted a second login row, lost the rest of the item, and clashed with the copy the app already
+                // had loaded. Copy just the fields this form edits onto the real item and save that.
+                var target = await _passwordItemService.GetByIdAsync(EditItem.Id);
+                if (target == null)
+                {
+                    StatusText = "This item no longer exists";
+                    return;
+                }
+                target.Title = EditItem.Title;
+                target.Type = EditItem.Type;
+                target.IsFavorite = EditItem.IsFavorite;
+                target.Website = EditItem.Website;
+                if (target.LoginItem != null || !string.IsNullOrEmpty(EditItem.Username))
+                    target.Username = EditItem.Username;
+                // Only when a new password was typed: the copy may not hold the (encrypted) current one.
+                if (!string.IsNullOrEmpty(EditItem.Password) && EditItem.Password != _passwordWhenEditStarted)
+                    target.Password = EditItem.Password;
+                saved = await _passwordItemService.UpdateAsync(target);
+
+                // The app shares one database context, so reloading would hand back this same object and the list
+                // row wouldn't redraw; forget it so the reload builds a fresh one.
+                try
+                {
+                    if (_serviceProvider.GetService<VaultGuard.DAL.VaultGuardDbContext>() is { } db)
+                        VaultGuard.Services.Utilities.TrackedItems.Forget(db, saved.Id);
+                }
+                catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Warning("Couldn't reset the saved item before reloading", ex); }
             }
             else
             {
@@ -431,8 +463,9 @@ public class DashboardViewModel : BaseViewModel
                 SelectedPasswordItem = match;
             }
 
+            var created = IsCreating; // StopEditing clears it
             StopEditing();
-            StatusText = IsCreating ? "Item created" : "Item saved";
+            StatusText = created ? "Item created" : "Item saved";
         }
         catch (Exception ex)
         {

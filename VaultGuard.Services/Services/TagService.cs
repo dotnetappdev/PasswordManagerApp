@@ -51,10 +51,15 @@ public class TagService : ITagService
             .FirstOrDefaultAsync(t => t.Name == name);
     }
 
+    public const string DefaultColor = "#6b7280";
+
     public async Task<Tag> CreateAsync(Tag tag)
     {
         tag.CreatedAt = DateTime.UtcNow;
         if (_currentUser != null && string.IsNullOrEmpty(tag.UserId)) tag.UserId = await UidAsync();
+        // The Color column is NOT NULL; a tag typed in without picking a colour (the WPF item details "add tag" box)
+        // failed to save and was silently dropped.
+        if (string.IsNullOrWhiteSpace(tag.Color)) tag.Color = DefaultColor;
         
         _context.Tags.Add(tag);
         await _context.SaveChangesAsync();

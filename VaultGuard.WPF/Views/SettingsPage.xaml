@@ -416,7 +416,7 @@
                                                    FontWeight="SemiBold" VerticalAlignment="Center"
                                                    Foreground="{DynamicResource ModernTextSecondaryBrush}"/>
                                     </Grid>
-                                    <Slider x:Name="ZoomSlider" Minimum="0.8" Maximum="1.6" SmallChange="0.05" LargeChange="0.1"
+                                    <Slider x:Name="ZoomSlider" Minimum="0.6" Maximum="2.0" SmallChange="0.05" LargeChange="0.1"
                                             TickFrequency="0.1" IsSnapToTickEnabled="False"
                                             Margin="8,2,8,0" ValueChanged="ZoomSlider_ValueChanged"/>
                                     <Button x:Name="ResetZoomButton" Content="Reset to 100%"

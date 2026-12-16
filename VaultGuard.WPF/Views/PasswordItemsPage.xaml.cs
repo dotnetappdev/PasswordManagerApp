@@ -285,7 +285,9 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
             // If the control is missing, skip population to avoid exceptions
             return;
         }
-        categoryDropdown.Items.Clear();
+        _populatingCategoryDropdown = true;
+        try { categoryDropdown.Items.Clear(); }
+        finally { _populatingCategoryDropdown = false; }
 
         // Add "All Categories" option
         var allCategoriesItem = new ComboBoxItem();
@@ -369,9 +371,21 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
             categoryDropdown.Items.Add(item);
         }
 
-        // Select first item (All Categories)
-        categoryDropdown.SelectedIndex = 0;
+        // Show the entry matching the filter already in force, WITHOUT running the dropdown's change handler: it
+        // resets the filter, so selecting "All Categories" here used to turn the Favorites / Archive / Recently
+        // Deleted / Logins... views (set from the sidebar just before this runs) back into All Items.
+        _populatingCategoryDropdown = true;
+        try
+        {
+            var current = categoryDropdown.Items.OfType<ComboBoxItem>().FirstOrDefault(i =>
+                (i.Tag is ItemType t && _viewModel?.FilterType == t.ToString())
+                || (i.Tag is Category c && _viewModel?.SelectedCategoryId == c.Id));
+            categoryDropdown.SelectedItem = current ?? categoryDropdown.Items[0];
+        }
+        finally { _populatingCategoryDropdown = false; }
     }
+
+    private bool _populatingCategoryDropdown;
 
     // Sets the live-filter search text from the global top-bar search box (MainWindow). The page
     // no longer has its own search box, so this is the only entry point that drives SearchText.
@@ -466,6 +480,7 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
 
     private void CategoryDropdown_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (_populatingCategoryDropdown) return; // being filled in code, not picked by the user
         if (sender is ComboBox comboBox && comboBox.SelectedItem is ComboBoxItem selectedItem)
         {
             if (_viewModel == null) return;
@@ -508,6 +523,31 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
         ItemType.Password => "Passwords",
         _ => type.ToString(),
     };
+
+    /// <summary>
+    /// After an item is saved: reload the list with fresh objects (see PasswordItemsViewModel.ReloadAfterSaveAsync)
+    /// and select the reloaded item, which redraws the details pane from what was saved.
+    /// </summary>
+    private async Task ReloadAfterSaveAsync(int itemId)
+    {
+        if (_viewModel == null) return;
+        await _viewModel.ReloadAfterSaveAsync(itemId);
+        var fresh = _viewModel.PasswordItems.FirstOrDefault(p => p.Id == itemId);
+        var list = GetElement<ListView>("ItemsList");
+        if (fresh == null)
+        {
+            // No longer in this view (e.g. moved to another category): don't keep showing the old copy.
+            _selectedItem = null;
+            return;
+        }
+        _selectedItem = fresh;
+        if (list != null)
+        {
+            list.SelectedItem = fresh; // SelectionChanged shows (and decrypts) the details
+            list.ScrollIntoView(fresh);
+        }
+        else ShowItemDetails(fresh);
+    }
 
     /// <summary>Selects (and scrolls to) an item as soon as the list has loaded it — used by Quick Access "Open".</summary>
     public void SelectItemWhenLoaded(int itemId)
@@ -1807,23 +1847,7 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
 
             await dialog.ShowAsync();
             if (dialog.Result != null)
-            {
-                if (_viewModel != null)
-                {
-                    await _viewModel.RefreshAsync();
-                }
-
-                // Re-load item details from fresh data source if possible
-                if (_viewModel != null)
-                {
-                    var fresh = _viewModel.PasswordItems?.FirstOrDefault(pi => pi.Id == item.Id);
-                    if (fresh != null)
-                    {
-                        _selectedItem = fresh;
-                        ShowItemDetails(fresh);
-                    }
-                }
-            }
+                await ReloadAfterSaveAsync(item.Id);
         }
         catch (Exception ex)
         {
@@ -1907,7 +1931,7 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
                 else
                 {
                     // fallback: create in-memory tag object
-                    tag = new Tag { Id = 0, Name = tagName };
+                    tag = new Tag { Id = 0, Name = tagName, Color = VaultGuard.Services.TagService.DefaultColor };
                 }
             }
 
@@ -1927,9 +1951,14 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
                 if (detailTags != null) detailTags.ItemsSource = null;
                 if (editTagsPanel != null) editTagsPanel.ItemsSource = _selectedItem.Tags;
                 if (detailTags != null) detailTags.ItemsSource = _selectedItem.Tags;
+                await ReloadAfterSaveAsync(_selectedItem.Id); // the list row shows the item's tags too
             }
         }
-        catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Warning("Suppressed exception", ex); }
+        catch (Exception ex)
+        {
+            VaultGuard.Services.Logging.AppLogger.Warning("Adding a tag failed", ex);
+            ToastService.Instance.Error($"Couldn't add the tag: {ex.Message}");
+        }
     }
 
     private async void RemoveTagButton_Click(object sender, RoutedEventArgs e)
@@ -1958,10 +1987,15 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
                     var detailTags = GetElement<ItemsControl>("DetailTagsPanel");
                     if (editTagsPanel != null) editTagsPanel.ItemsSource = _selectedItem.Tags;
                     if (detailTags != null) detailTags.ItemsSource = _selectedItem.Tags;
+                    await ReloadAfterSaveAsync(_selectedItem.Id);
                 }
             }
         }
-        catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Warning("Suppressed exception", ex); }
+        catch (Exception ex)
+        {
+            VaultGuard.Services.Logging.AppLogger.Warning("Removing a tag failed", ex);
+            ToastService.Instance.Error($"Couldn't remove the tag: {ex.Message}");
+        }
     }
 
     private void AddCategoryButton_Click(object sender, RoutedEventArgs e)
@@ -2318,11 +2352,12 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
 
             var dialog = new Dialogs.AddPasswordDialog(_serviceProvider, _selectedItem, false);
             ConfigureDialogForCentering(dialog);
-            var result = await dialog.ShowAsync();
+            await dialog.ShowAsync();
 
-            if (result == ModernWpf.Controls.ContentDialogResult.Primary)
+            // The dialog closes itself after saving, so check what it saved rather than which button closed it.
+            if (dialog.Result != null)
             {
-                // Refresh the view after editing
+                await ReloadAfterSaveAsync(dialog.Result.Id);
                 await ShowTemporaryMessageAsync("Item updated successfully");
             }
         }

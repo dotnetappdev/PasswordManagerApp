@@ -16,8 +16,8 @@ namespace VaultGuard.WPF.Helpers;
 /// </summary>
 public static class AccessibilityManager
 {
-    public const double MinZoom = 0.8;   // 80%
-    public const double MaxZoom = 1.6;   // 160%
+    public const double MinZoom = 0.6;   // 60%  (Ctrl - goes this far)
+    public const double MaxZoom = 2.0;   // 200% (Ctrl + goes this far)
     public const double DefaultZoom = 1.0;
 
     public const double MinFontSize = 11;
@@ -44,9 +44,9 @@ public static class AccessibilityManager
         try
         {
             var values = ReadAll();
-            if (values.TryGetValue(ZoomKey, out var z) && double.TryParse(z, out var zoom))
+            if (values.TryGetValue(ZoomKey, out var z) && TryParseNumber(z, out var zoom))
                 UiZoom = Clamp(zoom, MinZoom, MaxZoom);
-            if (values.TryGetValue(FontSizeKey, out var f) && double.TryParse(f, out var font))
+            if (values.TryGetValue(FontSizeKey, out var f) && TryParseNumber(f, out var font))
                 BaseFontSize = Clamp(font, MinFontSize, MaxFontSize);
             if (values.TryGetValue(ReduceMotionKey, out var rm) && bool.TryParse(rm, out var reduce))
                 ReduceMotion = reduce;
@@ -80,19 +80,29 @@ public static class AccessibilityManager
     }
 
     /// <summary>Re-applies to the app's main window (used after a setting changes).</summary>
-    public static void ApplyToMainWindow() => ApplyTo(Application.Current?.MainWindow);
+    public static void ApplyToMainWindow()
+    {
+        var app = Application.Current;
+        if (app == null) return;
+        // Application.MainWindow is whichever window opened first (it may be a splash / dialog), so also apply to
+        // the app's main window by type.
+        ApplyTo(app.MainWindow);
+        foreach (Window w in app.Windows)
+            if (w is VaultGuard.WPF.MainWindow && !ReferenceEquals(w, app.MainWindow)) ApplyTo(w);
+    }
 
     public static void SetZoom(double zoom)
     {
         UiZoom = Clamp(zoom, MinZoom, MaxZoom);
-        Save(ZoomKey, UiZoom.ToString("0.00"));
+        // Invariant: "1,20" (e.g. a German / French Windows) didn't parse back as 1.2 everywhere.
+        Save(ZoomKey, UiZoom.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
         ApplyToMainWindow();
     }
 
     public static void SetFontSize(double fontSize)
     {
         BaseFontSize = Clamp(fontSize, MinFontSize, MaxFontSize);
-        Save(FontSizeKey, BaseFontSize.ToString("0.#"));
+        Save(FontSizeKey, BaseFontSize.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture));
         ApplyToMainWindow();
         // The base size is the global text-size choice; cascade it to the adjustable per-section
         // sizes so {DynamicResource} text (menus, quick actions, details, dialogs) scales too.
@@ -112,6 +122,11 @@ public static class AccessibilityManager
         // High-contrast brush swaps are applied by ThemeService on next theme refresh; expose the
         // flag here so the rest of the app can honour it.
     }
+
+    // Saved as "1.20"; older builds saved in the Windows number format, e.g. "1,20".
+    private static bool TryParseNumber(string? text, out double value) =>
+        double.TryParse(text?.Replace(',', '.'), System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out value);
 
     private static double Clamp(double v, double min, double max) => v < min ? min : v > max ? max : v;
 

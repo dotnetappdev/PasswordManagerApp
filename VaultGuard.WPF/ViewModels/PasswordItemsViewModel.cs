@@ -20,8 +20,11 @@ public class PasswordItemsViewModel : BaseViewModel
     private string _sortOption = "Title (A-Z)";
     private ObservableCollection<PasswordItem> _allItems = new();
 
+    private readonly IServiceProvider _serviceProvider;
+
     public PasswordItemsViewModel(IServiceProvider serviceProvider)
     {
+        _serviceProvider = serviceProvider;
         _passwordItemService = serviceProvider.GetRequiredService<IPasswordItemService>();
         PasswordItems = new ObservableCollection<PasswordItem>();
         // Do NOT fire-and-forget here — caller invokes RefreshAsync() explicitly after seeding
@@ -287,6 +290,24 @@ public class PasswordItemsViewModel : BaseViewModel
 
     public async Task RefreshAsync()
     {
+        await LoadPasswordItemsAsync();
+    }
+
+    /// <summary>
+    /// Reloads after an item was saved, so the list shows the change. The desktop app shares one database context,
+    /// so a plain reload hands back the very object that was edited, and the list only redraws a row when it gets
+    /// a different object: the row kept its old title / username / icon / tags. Forgetting just that item first
+    /// makes the reload build a fresh object for it (tracked again, so later edits still save); every other item
+    /// keeps its object. Callers should switch to the reloaded item (by Id) rather than keep the old object.
+    /// </summary>
+    public async Task ReloadAfterSaveAsync(int itemId)
+    {
+        try
+        {
+            if (_serviceProvider.GetService<VaultGuard.DAL.VaultGuardDbContext>() is { } db)
+                VaultGuard.Services.Utilities.TrackedItems.Forget(db, itemId);
+        }
+        catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Warning("Couldn't reset the saved item before reloading", ex); }
         await LoadPasswordItemsAsync();
     }
 
