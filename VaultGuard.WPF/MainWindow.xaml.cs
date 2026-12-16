@@ -273,29 +273,17 @@ public sealed partial class MainWindow : Window
     /// item actions (copy, open &amp; fill, edit, delete) are dispatched to the items page when shown.
     /// Mirrors the reference list on the Settings → Shortcuts tab.
     /// </summary>
-    // App-wide zoom (Ctrl + / Ctrl - / Ctrl 0). Scales the whole window content.
-    private readonly System.Windows.Media.ScaleTransform _appScale = new(1.0, 1.0);
-    private double _zoom = 1.0;
+    // App-wide zoom (Ctrl + / Ctrl - / Ctrl 0). Goes through AccessibilityManager — the same zoom as the
+    // Settings slider — so it's saved and comes back after a restart (it used to be a separate, unsaved scale).
+    private void ApplyZoom(double delta) =>
+        SetZoom(System.Math.Round(Helpers.AccessibilityManager.UiZoom + delta, 2));
 
-    private void ApplyZoom(double delta)
-    {
-        _zoom = System.Math.Round(System.Math.Clamp(_zoom + delta, 0.6, 2.5), 2);
-        SetZoom();
-    }
+    private void ResetZoom() => SetZoom(Helpers.AccessibilityManager.DefaultZoom);
 
-    private void ResetZoom()
+    private void SetZoom(double zoom)
     {
-        _zoom = 1.0;
-        SetZoom();
-    }
-
-    private void SetZoom()
-    {
-        _appScale.ScaleX = _zoom;
-        _appScale.ScaleY = _zoom;
-        if (this.Content is System.Windows.FrameworkElement root && root.LayoutTransform != _appScale)
-            root.LayoutTransform = _appScale;
-        try { Services.ToastService.Instance.Info($"Zoom {(int)(_zoom * 100)}%"); } catch (System.Exception logEx) { VaultGuard.Services.Logging.AppLogger.Warning("Suppressed exception", logEx); }
+        Helpers.AccessibilityManager.SetZoom(zoom);
+        try { Services.ToastService.Instance.Info($"Zoom {(int)System.Math.Round(Helpers.AccessibilityManager.UiZoom * 100)}%"); } catch (System.Exception logEx) { VaultGuard.Services.Logging.AppLogger.Warning("Suppressed exception", logEx); }
     }
 
     private void MainWindow_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
