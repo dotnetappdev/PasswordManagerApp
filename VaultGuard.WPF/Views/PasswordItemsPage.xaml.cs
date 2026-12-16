@@ -285,7 +285,9 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
             // If the control is missing, skip population to avoid exceptions
             return;
         }
-        categoryDropdown.Items.Clear();
+        _populatingCategoryDropdown = true;
+        try { categoryDropdown.Items.Clear(); }
+        finally { _populatingCategoryDropdown = false; }
 
         // Add "All Categories" option
         var allCategoriesItem = new ComboBoxItem();
@@ -369,9 +371,21 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
             categoryDropdown.Items.Add(item);
         }
 
-        // Select first item (All Categories)
-        categoryDropdown.SelectedIndex = 0;
+        // Show the entry matching the filter already in force, WITHOUT running the dropdown's change handler: it
+        // resets the filter, so selecting "All Categories" here used to turn the Favorites / Archive / Recently
+        // Deleted / Logins... views (set from the sidebar just before this runs) back into All Items.
+        _populatingCategoryDropdown = true;
+        try
+        {
+            var current = categoryDropdown.Items.OfType<ComboBoxItem>().FirstOrDefault(i =>
+                (i.Tag is ItemType t && _viewModel?.FilterType == t.ToString())
+                || (i.Tag is Category c && _viewModel?.SelectedCategoryId == c.Id));
+            categoryDropdown.SelectedItem = current ?? categoryDropdown.Items[0];
+        }
+        finally { _populatingCategoryDropdown = false; }
     }
+
+    private bool _populatingCategoryDropdown;
 
     // Sets the live-filter search text from the global top-bar search box (MainWindow). The page
     // no longer has its own search box, so this is the only entry point that drives SearchText.
@@ -466,6 +480,7 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
 
     private void CategoryDropdown_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (_populatingCategoryDropdown) return; // being filled in code, not picked by the user
         if (sender is ComboBox comboBox && comboBox.SelectedItem is ComboBoxItem selectedItem)
         {
             if (_viewModel == null) return;
