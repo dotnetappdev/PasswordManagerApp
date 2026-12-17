@@ -24,6 +24,7 @@ public class VaultGuardDbContext : IdentityDbContext<ApplicationUser, Applicatio
     public DbSet<SecureNoteItem> SecureNoteItems { get; set; } = null!;
     public DbSet<WiFiItem> WiFiItems { get; set; } = null!;
     public DbSet<CustomField> CustomFields { get; set; } = null!;
+    public DbSet<ItemAttachment> ItemAttachments { get; set; } = null!;
     public DbSet<Tag> Tags { get; set; } = null!;
     public DbSet<Category> Categories { get; set; } = null!;
     public DbSet<Collection> Collections { get; set; } = null!;
@@ -99,6 +100,22 @@ public class VaultGuardDbContext : IdentityDbContext<ApplicationUser, Applicatio
             entity.HasMany(e => e.CustomFields)
                   .WithOne(cf => cf.PasswordItem)
                   .HasForeignKey(cf => cf.PasswordItemId)
+                  .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // File attachments: removed with their item. No navigation from PasswordItem, so lists never load file data.
+        modelBuilder.Entity<ItemAttachment>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.UserId).IsRequired().HasMaxLength(450);
+            entity.Property(e => e.EncryptedName).IsRequired().HasMaxLength(2000);
+            entity.Property(e => e.WrappedKey).IsRequired().HasMaxLength(500);
+            entity.Property(e => e.Data).IsRequired();
+            entity.Property(e => e.CreatedAt).IsRequired();
+            entity.HasIndex(e => e.PasswordItemId);
+            entity.HasOne<PasswordItem>()
+                  .WithMany()
+                  .HasForeignKey(e => e.PasswordItemId)
                   .OnDelete(DeleteBehavior.Cascade);
         });
 

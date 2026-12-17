@@ -205,6 +205,7 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        VaultGuard.WPF.Helpers.AttachmentFiles.CleanUp(); // leftovers from a crash
 
         // Any dialog window (not the main window) gets scaled to the user's "Dialogs" font setting
         // when it loads. Registered as a class handler so every current and future dialog is covered.
@@ -467,6 +468,7 @@ public partial class App : Application
         try { VaultGuard.WPF.Services.WpfBrowserLink.StopAsync().GetAwaiter().GetResult(); } catch { /* exiting */ }
         try { VaultGuard.WPF.Services.WpfAutoLock.Stop(); VaultGuard.WPF.Helpers.SecureClipboard.ClearIfStillOurs(); } catch { /* exiting */ }
         try { VaultGuard.WPF.Services.QuickAccess.Stop(); } catch { /* exiting */ }
+        VaultGuard.WPF.Helpers.AttachmentFiles.CleanUp();
         _trayIcon?.Dispose();
         base.OnExit(e);
     }

@@ -117,6 +117,9 @@ public static class MauiProgram
 
 		// Fix for CS0246: Correct the interface name from 'IPasswordItemIterface' to 'IPasswordItemService'  
 		builder.Services.AddScoped<IPasswordItemService, PasswordItemService>();
+		builder.Services.AddScoped<IAttachmentService, VaultGuard.Services.Services.AttachmentService>();
+		builder.Services.AddSingleton<VaultGuard.Components.Shared.Services.IAttachmentOpener, VaultGuard.App.Services.MauiAttachmentOpener>();
+		VaultGuard.App.Services.MauiAttachmentOpener.CleanUp();
 		// Register services
 		builder.Services.AddScoped<ITagService, TagService>();
 		builder.Services.AddScoped<ICategoryInterface, CategoryService>();

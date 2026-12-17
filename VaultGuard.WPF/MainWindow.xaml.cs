@@ -903,6 +903,7 @@ public sealed partial class MainWindow : Window
     /// </summary>
     public void HandleLogout()
     {
+        VaultGuard.WPF.Helpers.AttachmentFiles.CleanUp();
         _isAuthenticated = false;
         _currentUserId = null;
 

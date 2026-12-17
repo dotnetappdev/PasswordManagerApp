@@ -974,6 +974,49 @@ namespace VaultGuard.DAL.SqlServer.Migrations
                     b.ToTable("Device", (string)null);
                 });
 
+            modelBuilder.Entity("VaultGuard.Models.ItemAttachment", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<byte[]>("Data")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<string>("EncryptedName")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<int>("PasswordItemId")
+                        .HasColumnType("int");
+
+                    b.Property<long>("Size")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("WrappedKey")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PasswordItemId");
+
+                    b.ToTable("ItemAttachments");
+                });
+
             modelBuilder.Entity("VaultGuard.Models.LoginItem", b =>
                 {
                     b.Property<int>("Id")
@@ -2418,6 +2461,15 @@ namespace VaultGuard.DAL.SqlServer.Migrations
                         .IsRequired();
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("VaultGuard.Models.ItemAttachment", b =>
+                {
+                    b.HasOne("VaultGuard.Models.PasswordItem", null)
+                        .WithMany()
+                        .HasForeignKey("PasswordItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("VaultGuard.Models.LoginItem", b =>

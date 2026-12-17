@@ -361,6 +361,9 @@
                     @DetailNoteField("Imported notes", selectedItem.LoginItem.Notes)
                 }
 
+                @* ── Attachments (encrypted files kept with the item) ── *@
+                <ItemAttachments ItemId="@selectedItem.Id" />
+
                 @* ── Tags ── *@
                 @if (selectedItem.Tags.Any())
                 {

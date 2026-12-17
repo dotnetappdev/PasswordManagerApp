@@ -1,0 +1,155 @@
+@* Files kept with a vault item: each one is encrypted with its own key, wrapped by the vault key (see
+   AttachmentService). Used by the web app's and the phone/desktop app's item details. *@
+@using VaultGuard.Components.Shared.Services
+@inject IAttachmentService AttachmentService
+@inject IServiceProvider Services
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+@inject IDialogService DialogService
+@implements IAsyncDisposable
+
+<div style="margin-top: 20px;" data-testid="attachments">
+    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
+        <div style="font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--mud-palette-text-secondary); text-transform: uppercase;">Attachments</div>
+        <label class="mud-button-root mud-button mud-button-outlined mud-button-outlined-primary mud-button-outlined-size-small"
+               style="cursor: pointer; @(_attachBusy ? "opacity: .6; pointer-events: none;" : "")" title="Attach files (up to 25 MB each)">
+            <span class="mud-button-label">@(_attachBusy ? "Attaching…" : "+ attach file")</span>
+            <InputFile OnChange="AttachFilesAsync" multiple style="display: none;" />
+        </label>
+    </div>
+    @if (_attachments.Count == 0)
+    {
+        <div style="font-size: 13px; color: var(--mud-palette-text-secondary);">No files. Attach documents, scans or keys — they're encrypted with your vault.</div>
+    }
+    @foreach (var file in _attachments)
+    {
+        var f = file;
+        <div style="display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid var(--mud-palette-divider); border-radius: 6px; margin-bottom: 4px;">
+            <MudIcon Icon="@Icons.Material.Filled.AttachFile" Size="Size.Small" Color="Color.Primary" />
+            <div style="flex: 1; min-width: 0;">
+                <div style="font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="@f.FileName">@f.FileName</div>
+                <div style="font-size: 11px; color: var(--mud-palette-text-secondary);">@f.SizeText · added @f.CreatedAt.ToLocalTime().ToString("d MMM yyyy")</div>
+            </div>
+            <MudTooltip Text="@(_opener != null ? "Open" : "Download")">
+                <MudIconButton Icon="@(_opener != null ? Icons.Material.Filled.OpenInNew : Icons.Material.Filled.Download)" Size="Size.Small"
+                               Color="Color.Primary" OnClick="@(() => OpenAttachmentAsync(f))" aria-label="@($"Open {f.FileName}")" />
+            </MudTooltip>
+            <MudTooltip Text="Delete">
+                <MudIconButton Icon="@Icons.Material.Filled.DeleteOutline" Size="Size.Small" Color="Color.Error"
+                               OnClick="@(() => DeleteAttachmentAsync(f))" aria-label="@($"Delete {f.FileName}")" />
+            </MudTooltip>
+        </div>
+    }
+</div>
+
+@code {
+    private IReadOnlyList<AttachmentInfo> _attachments = Array.Empty<AttachmentInfo>();
+    private bool _attachBusy;
+    private IAttachmentOpener? _opener => Services.GetService(typeof(IAttachmentOpener)) as IAttachmentOpener;
+    private IJSObjectReference? _attachmentsJs;
+
+    /// <summary>The item whose files are shown.</summary>
+    [Parameter] public int ItemId { get; set; }
+
+    private int _loadedFor;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedFor == ItemId) return;
+        _loadedFor = ItemId;
+        _attachments = Array.Empty<AttachmentInfo>();
+        await LoadAttachmentsAsync(ItemId);
+    }
+
+    private async Task LoadAttachmentsAsync(int itemId)
+    {
+        IReadOnlyList<AttachmentInfo> files = Array.Empty<AttachmentInfo>();
+        try { files = await AttachmentService.ListAsync(itemId); }
+        catch (Exception) { /* locked or gone: show none */ }
+        if (ItemId != itemId) return; // another item was opened meanwhile
+        _attachments = files;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task AttachFilesAsync(InputFileChangeEventArgs e)
+    {
+        var itemId = ItemId;
+        _attachBusy = true;
+        var added = 0;
+        try
+        {
+            foreach (var file in e.GetMultipleFiles(20))
+            {
+                if (file.Size > IAttachmentService.MaxFileBytes)
+                {
+                    Snackbar.Add($"{file.Name} is too big. Files can be up to {IAttachmentService.MaxFileBytes / (1024 * 1024)} MB.", Severity.Warning);
+                    continue;
+                }
+                try
+                {
+                    using var ms = new MemoryStream((int)file.Size);
+                    await using (var s = file.OpenReadStream(IAttachmentService.MaxFileBytes))
+                        await s.CopyToAsync(ms);
+                    var bytes = ms.ToArray();
+                    await AttachmentService.AddAsync(itemId, file.Name, file.ContentType, bytes);
+                    Array.Clear(bytes);
+                    added++;
+                }
+                catch (Exception ex)
+                {
+                    Snackbar.Add($"Couldn't attach {file.Name}: {ex.Message}", Severity.Error);
+                }
+            }
+        }
+        finally { _attachBusy = false; }
+        await LoadAttachmentsAsync(itemId);
+        if (added > 0) Snackbar.Add(added == 1 ? "File attached." : $"{added} files attached.", Severity.Success);
+    }
+
+    private async Task OpenAttachmentAsync(AttachmentInfo file)
+    {
+        try
+        {
+            var (info, content) = await AttachmentService.OpenAsync(file.Id);
+            try
+            {
+                if (_opener is { } opener)
+                {
+                    await opener.OpenAsync(info.FileName, info.ContentType, content);
+                }
+                else
+                {
+                    _attachmentsJs ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/VaultGuard.Components.Shared/js/attachments.js");
+                    using var stream = new MemoryStream(content, writable: false);
+                    using var streamRef = new DotNetStreamReference(stream);
+                    await _attachmentsJs.InvokeVoidAsync("download", info.FileName, info.ContentType, streamRef);
+                }
+            }
+            finally { Array.Clear(content); }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Couldn't open {file.FileName}: {ex.Message}", Severity.Error);
+        }
+    }
+
+    private async Task DeleteAttachmentAsync(AttachmentInfo file)
+    {
+        var ok = await DialogService.ShowMessageBox("Delete attachment?",
+            $"\"{file.FileName}\" will be removed from this item. This can't be undone.", yesText: "Delete", cancelText: "Cancel");
+        if (ok != true) return;
+        try
+        {
+            await AttachmentService.DeleteAsync(file.Id);
+            Snackbar.Add($"Deleted {file.FileName}.", Severity.Success);
+        }
+        catch (Exception ex) { Snackbar.Add($"Couldn't delete {file.FileName}: {ex.Message}", Severity.Error); }
+        await LoadAttachmentsAsync(file.ItemId);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_attachmentsJs != null)
+            try { await _attachmentsJs.DisposeAsync(); } catch (JSDisconnectedException) { }
+    }
+}
