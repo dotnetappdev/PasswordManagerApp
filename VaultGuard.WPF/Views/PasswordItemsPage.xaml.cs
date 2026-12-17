@@ -904,6 +904,46 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
         SetRevealNotesButtonState(true);
     }
 
+    private static string? CardPhone(CreditCardItem? cc) =>
+        new[] { cc?.BankPhoneNumber, cc?.CustomerServicePhone, cc?.FraudAlertPhone }
+            .FirstOrDefault(p => !string.IsNullOrWhiteSpace(p))?.Trim();
+
+    private void CopyCardPhoneButton_Click(object sender, RoutedEventArgs e)
+    {
+        var phone = CardPhone(_selectedItem?.CreditCardItem);
+        if (string.IsNullOrEmpty(phone)) return;
+        if (VaultGuard.WPF.Helpers.SecureClipboard.Copy(phone))
+            ToastService.Instance.Success(VaultGuard.WPF.Helpers.SecureClipboard.CopiedMessage("Phone number"));
+        else
+            ToastService.Instance.Error("Couldn't copy — the clipboard is busy. Try again.");
+    }
+
+    private async void CopyNotesButton_Click(object sender, RoutedEventArgs e)
+    {
+        var notes = _protectedNotesPlain;
+        if (string.IsNullOrWhiteSpace(notes) || _selectedItem == null) return;
+
+        // A protected note needs the same Windows Hello check as revealing it, unless it's already revealed.
+        if (VaultGuard.Services.Utilities.ProtectedItemHelper.IsProtected(_selectedItem) && !_notesRevealed)
+        {
+            try
+            {
+                if (await _hello.IsAvailableAsync()
+                    && await _hello.VerifyAsync("Verify it's you to copy this protected note") != Services.HelloResult.Success)
+                {
+                    ToastService.Instance.Warning("Verification required to copy this protected note.");
+                    return;
+                }
+            }
+            catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Warning("Windows Hello check failed", ex); }
+        }
+
+        if (VaultGuard.WPF.Helpers.SecureClipboard.Copy(notes))
+            ToastService.Instance.Success(VaultGuard.WPF.Helpers.SecureClipboard.CopiedMessage("Notes"));
+        else
+            ToastService.Instance.Error("Couldn't copy — the clipboard is busy. Try again.");
+    }
+
     private void CopyWebsiteButton_Click(object sender, RoutedEventArgs e)
     {
         var field = GetElement<Controls.ReadOnlyField>("DetailWebsite");
@@ -1054,6 +1094,10 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
             SetText("DetailCardCvv",    string.IsNullOrWhiteSpace(cc?.CVV) ? "—" : new string('•', cc!.CVV!.Length));
             SetText("DetailCardType",   cc?.CardType.ToString() ?? "—");
             SetText("DetailCardBank",   string.IsNullOrWhiteSpace(cc?.IssuingBank) ? "—" : cc!.IssuingBank!);
+            var bankPhone = CardPhone(cc);
+            if (GetElement<TextBlock>("DetailCardPhone") is { } phoneText) phoneText.Text = bankPhone ?? string.Empty;
+            if (GetElement<StackPanel>("DetailCardPhonePanel") is { } phonePanel)
+                phonePanel.Visibility = string.IsNullOrWhiteSpace(bankPhone) ? Visibility.Collapsed : Visibility.Visible;
 
             website = cc?.BankWebsite ?? string.Empty;
         }
@@ -1163,6 +1207,8 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
 
                 var revealBtn = GetElement<Button>("RevealNotesButton");
                 if (revealBtn != null) revealBtn.Visibility = isProtected ? Visibility.Visible : Visibility.Collapsed;
+                var copyNotesBtn = GetElement<Button>("CopyNotesButton");
+                if (copyNotesBtn != null) copyNotesBtn.Visibility = string.IsNullOrWhiteSpace(notes) ? Visibility.Collapsed : Visibility.Visible;
                 SetRevealNotesButtonState(false);
 
                 if (isProtected)

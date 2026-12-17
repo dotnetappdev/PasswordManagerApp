@@ -155,6 +155,7 @@ public static class CustomFieldHelper
         outerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
         outerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         outerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        outerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         // ── Drag handle ───────────────────────────────────────────────────
         var handle = new TextBlock
@@ -237,14 +238,53 @@ public static class CustomFieldHelper
         };
         deleteBtn.Click += (_, _) => onRemoved?.Invoke(field);
 
+        // ── Copy button: copies the field's current value (phone numbers, emails, codes, hidden fields…) ──
+        var copyBtn = new System.Windows.Controls.Button
+        {
+            Content         = "\uE8C8", // Segoe MDL2 "Copy"
+            FontFamily      = new FontFamily("Segoe MDL2 Assets"),
+            FontSize        = 14,
+            Background      = BrushTransp,
+            Foreground      = BrushSecondary,
+            BorderThickness = new Thickness(0),
+            Padding         = new Thickness(4),
+            Margin          = new Thickness(0, 0, 4, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Cursor          = Cursors.Hand,
+            ToolTip         = "Copy",
+        };
+        copyBtn.Click += (_, _) => CopyFieldValue(field);
+        // A one-time password field holds the setup secret, not a code: the item's code has its own copy button.
+        if (field.Type == CustomFieldType.OneTimePassword) copyBtn.Visibility = Visibility.Collapsed;
+
         Grid.SetColumn(handle,    0);
         Grid.SetColumn(innerStack, 1);
-        Grid.SetColumn(deleteBtn, 2);
+        Grid.SetColumn(copyBtn,   2);
+        Grid.SetColumn(deleteBtn, 3);
         outerGrid.Children.Add(handle);
         outerGrid.Children.Add(innerStack);
+        outerGrid.Children.Add(copyBtn);
         outerGrid.Children.Add(deleteBtn);
         outer.Child = outerGrid;
         return outer;
+    }
+
+    /// <summary>Copies a custom field's value (auto-clearing clipboard) and says so.</summary>
+    public static void CopyFieldValue(CustomField field)
+    {
+        var label = string.IsNullOrWhiteSpace(field.Name) ? "Field" : field.Name.Trim();
+        var value = field.Value;
+        if (field.Type == CustomFieldType.Toggle)
+            value = value?.ToLowerInvariant() switch { "true" or "yes" => "Yes", "false" or "no" => "No", _ => value };
+        if (string.IsNullOrEmpty(value))
+        {
+            VaultGuard.WPF.Services.ToastService.Instance.Info($"{label} is empty — nothing to copy.");
+            return;
+        }
+        if (SecureClipboard.Copy(value))
+            VaultGuard.WPF.Services.ToastService.Instance.Success(SecureClipboard.CopiedMessage(label));
+        else
+            VaultGuard.WPF.Services.ToastService.Instance.Error("Couldn't copy — the clipboard is busy. Try again.");
     }
 
     // ── Legacy overload used by AddPasswordDialog (no reorder callback) ────
