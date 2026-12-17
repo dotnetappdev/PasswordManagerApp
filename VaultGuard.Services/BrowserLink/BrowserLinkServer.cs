@@ -530,6 +530,45 @@ public static class SiteMatcher
         if (saved == page) return true;
         if (!saved.Contains('.') || PublicSecondLevels.Contains(saved)) return false; // a bare suffix: exact only
         if (SharedSuffixes.Any(sfx => saved == sfx || saved.EndsWith("." + sfx))) return false; // per-tenant hosts: exact only
-        return page.EndsWith("." + saved);
+        return page.EndsWith("." + saved) || AreLinked(saved, page);
+    }
+
+    /// <summary>
+    /// Sites run by the same company that share one sign-in (amazon.com / amazon.co.uk, live.com / outlook.com…).
+    /// A login saved for one of these domains is offered on the others, and typing it there isn't a phishing warning.
+    /// Kept to a short, hand-checked list: only add domains that are certainly owned by the same company.
+    /// </summary>
+    public static readonly string[][] LinkedSites =
+    {
+        new[] { "amazon.com", "amazon.co.uk", "amazon.ca", "amazon.de", "amazon.fr", "amazon.es", "amazon.it", "amazon.nl",
+                "amazon.se", "amazon.pl", "amazon.ie", "amazon.com.au", "amazon.co.jp", "amazon.in", "amazon.com.mx", "amazon.com.br" },
+        new[] { "google.com", "youtube.com", "gmail.com", "google.co.uk", "google.ca", "google.de", "google.fr", "google.com.au" },
+        new[] { "microsoft.com", "live.com", "outlook.com", "hotmail.com", "office.com", "office365.com", "microsoftonline.com",
+                "xbox.com", "skype.com", "bing.com", "msn.com" },
+        new[] { "apple.com", "icloud.com" },
+        new[] { "ebay.com", "ebay.co.uk", "ebay.ca", "ebay.de", "ebay.fr", "ebay.it", "ebay.es", "ebay.ie", "ebay.com.au" },
+        new[] { "paypal.com", "paypal.me" },
+        new[] { "steampowered.com", "steamcommunity.com" },
+        new[] { "yahoo.com", "yahoo.co.uk", "yahoo.ca", "yahoo.de", "yahoo.fr" },
+        new[] { "facebook.com", "messenger.com" },
+        new[] { "playstation.com", "sonyentertainmentnetwork.com" },
+        new[] { "epicgames.com", "unrealengine.com" },
+        new[] { "ea.com", "origin.com" },
+        new[] { "ubisoft.com", "ubi.com" },
+        new[] { "wikipedia.org", "wikimedia.org", "wiktionary.org" },
+    };
+
+    /// <summary>
+    /// True when the saved site is one of a linked group's domains (exactly, so a login saved for
+    /// "smile.amazon.com" stays on that host) and the page is any of that group's domains or their subdomains.
+    /// </summary>
+    public static bool AreLinked(string savedHost, string pageHost)
+    {
+        foreach (var group in LinkedSites)
+        {
+            if (!group.Contains(savedHost)) continue;
+            return group.Any(d => pageHost == d || pageHost.EndsWith("." + d));
+        }
+        return false;
     }
 }

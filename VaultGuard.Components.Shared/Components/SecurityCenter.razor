@@ -188,6 +188,14 @@ else if (_report is not null)
         </MudExpansionPanels>
     }
 
+    @if (_report.DuplicateLogins.Count > 0)
+    {
+        <MudExpansionPanels Elevation="1" Class="mt-2">
+            @ConcernPanel("Duplicate logins", "The same login (website and username) is saved more than once, often after importing from another password manager. Keep the newest and delete the others.",
+                "#64748B", Icons.Material.Filled.FileCopy, _report.DuplicateLogins.SelectMany(g => g.Items).ToList())
+        </MudExpansionPanels>
+    }
+
     @if (_report.PasskeysAvailable.Count > 0)
     {
         <MudExpansionPanels Elevation="1" Class="mt-2">
