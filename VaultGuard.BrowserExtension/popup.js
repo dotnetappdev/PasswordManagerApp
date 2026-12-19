@@ -628,7 +628,36 @@ class VaultGuardPopup {
     try { host = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(cred.websiteUrl) ? cred.websiteUrl : `https://${cred.websiteUrl}`).hostname; }
     catch { return false; }
     const a = host.toLowerCase().replace(/^www\./, ''), b = this.currentDomain.toLowerCase().replace(/^www\./, '');
-    return a === b || b.endsWith('.' + a) || a.endsWith('.' + b);
+    return a === b || b.endsWith('.' + a) || a.endsWith('.' + b) || VaultGuardPopup.areLinked(a, b);
+  }
+
+  /**
+   * Sites run by the same company that share one sign-in (amazon.com / amazon.co.uk…). Same list and rule as
+   * SiteMatcher.LinkedSites in the app (VaultGuard.Services/BrowserLink/BrowserLinkServer.cs): keep them in step.
+   */
+  static LINKED_SITES = [
+    ['amazon.com', 'amazon.co.uk', 'amazon.ca', 'amazon.de', 'amazon.fr', 'amazon.es', 'amazon.it', 'amazon.nl',
+     'amazon.se', 'amazon.pl', 'amazon.ie', 'amazon.com.au', 'amazon.co.jp', 'amazon.in', 'amazon.com.mx', 'amazon.com.br'],
+    ['google.com', 'youtube.com', 'gmail.com', 'google.co.uk', 'google.ca', 'google.de', 'google.fr', 'google.com.au'],
+    ['microsoft.com', 'live.com', 'outlook.com', 'hotmail.com', 'office.com', 'office365.com', 'microsoftonline.com',
+     'xbox.com', 'skype.com', 'bing.com', 'msn.com'],
+    ['apple.com', 'icloud.com'],
+    ['ebay.com', 'ebay.co.uk', 'ebay.ca', 'ebay.de', 'ebay.fr', 'ebay.it', 'ebay.es', 'ebay.ie', 'ebay.com.au'],
+    ['paypal.com', 'paypal.me'],
+    ['steampowered.com', 'steamcommunity.com'],
+    ['yahoo.com', 'yahoo.co.uk', 'yahoo.ca', 'yahoo.de', 'yahoo.fr'],
+    ['facebook.com', 'messenger.com'],
+    ['playstation.com', 'sonyentertainmentnetwork.com'],
+    ['epicgames.com', 'unrealengine.com'],
+    ['ea.com', 'origin.com'],
+    ['ubisoft.com', 'ubi.com'],
+    ['wikipedia.org', 'wikimedia.org', 'wiktionary.org'],
+  ];
+
+  /** The saved host is exactly one of a group's domains and the page is any of that group's domains or subdomains. */
+  static areLinked(savedHost, pageHost) {
+    const group = VaultGuardPopup.LINKED_SITES.find(g => g.includes(savedHost));
+    return !!group && group.some(d => pageHost === d || pageHost.endsWith('.' + d));
   }
 
   async openAndFill(credential) {

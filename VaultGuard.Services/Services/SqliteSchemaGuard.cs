@@ -15,6 +15,9 @@ namespace VaultGuard.Services.Services;
 /// </summary>
 public static class SqliteSchemaGuard
 {
+    /// <summary>Tables that existing databases may not have yet; created on startup for every provider.</summary>
+    public static readonly string[] AddedTables = { "ItemAttachments" };
+
     /// <summary>
     /// Applies additive schema fixes to bring an existing SQLite vault up to the current model. Safe to
     /// call on every startup: each fix is independently guarded (existence check + its own try/catch), so
@@ -23,6 +26,17 @@ public static class SqliteSchemaGuard
     /// </summary>
     public static async Task EnsureVaultSchemaAsync(VaultGuardDbContext dbContext, ILogger? logger = null)
     {
+        // Tables added to the model after a vault was created, on every provider (see ModelTableCreator).
+        foreach (var table in AddedTables)
+        {
+            try
+            {
+                if (await ModelTableCreator.EnsureTableAsync(dbContext, table))
+                    logger?.LogInformation("Schema fix: created {Table} table", table);
+            }
+            catch (Exception ex) { logger?.LogWarning(ex, "Schema fix: couldn't create {Table} table", table); }
+        }
+
         if (!dbContext.Database.IsSqlite())
             return;
 

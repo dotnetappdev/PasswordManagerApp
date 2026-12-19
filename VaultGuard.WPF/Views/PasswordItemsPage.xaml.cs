@@ -904,6 +904,216 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
         SetRevealNotesButtonState(true);
     }
 
+    private static string? CardPhone(CreditCardItem? cc) =>
+        new[] { cc?.BankPhoneNumber, cc?.CustomerServicePhone, cc?.FraudAlertPhone }
+            .FirstOrDefault(p => !string.IsNullOrWhiteSpace(p))?.Trim();
+
+    private void CopyCardPhoneButton_Click(object sender, RoutedEventArgs e)
+    {
+        var phone = CardPhone(_selectedItem?.CreditCardItem);
+        if (string.IsNullOrEmpty(phone)) return;
+        if (VaultGuard.WPF.Helpers.SecureClipboard.Copy(phone))
+            ToastService.Instance.Success(VaultGuard.WPF.Helpers.SecureClipboard.CopiedMessage("Phone number"));
+        else
+            ToastService.Instance.Error("Couldn't copy — the clipboard is busy. Try again.");
+    }
+
+    // ── Attachments ─────────────────────────────────────────────────────────────
+
+    private IAttachmentService? Attachments => _serviceProvider?.GetService<IAttachmentService>();
+
+    private async Task LoadAttachmentsAsync(int itemId)
+    {
+        var list = GetElement<StackPanel>("DetailAttachmentsList");
+        var empty = GetElement<TextBlock>("NoAttachmentsText");
+        if (list == null) return;
+        list.Children.Clear();
+        IReadOnlyList<AttachmentInfo> files = Array.Empty<AttachmentInfo>();
+        try { if (Attachments is { } svc) files = await svc.ListAsync(itemId); }
+        catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Warning("Couldn't list attachments", ex); }
+        if (_selectedItem?.Id != itemId) return; // another item was opened meanwhile
+        list.Children.Clear();
+        foreach (var f in files) list.Children.Add(AttachmentRow(f));
+        if (empty != null) empty.Visibility = files.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private FrameworkElement AttachmentRow(AttachmentInfo file)
+    {
+        var secondary = TryFindResource("ModernTextSecondaryBrush") as System.Windows.Media.Brush;
+        var accent = TryFindResource("ModernAccentBrush") as System.Windows.Media.Brush;
+        Button IconButton(string glyph, string tip, System.Windows.Media.Brush? fg, Func<Task> action)
+        {
+            var b = new Button
+            {
+                Content = new TextBlock { Text = glyph, FontFamily = new System.Windows.Media.FontFamily("Segoe MDL2 Assets"), FontSize = 14, Foreground = fg },
+                Background = System.Windows.Media.Brushes.Transparent, BorderThickness = new Thickness(0),
+                Padding = new Thickness(6, 4, 6, 4), Cursor = Cursors.Hand, ToolTip = tip, VerticalAlignment = VerticalAlignment.Center
+            };
+            b.Click += async (_, _) =>
+            {
+                try { await action(); }
+                catch (Exception ex)
+                {
+                    VaultGuard.Services.Logging.AppLogger.Warning($"Attachment action failed: {tip}", ex);
+                    ToastService.Instance.Error(ex is VaultGuard.Services.Security.VaultKeyRequiredException or InvalidOperationException
+                        ? ex.Message : $"{tip} failed: {ex.Message}");
+                }
+            };
+            return b;
+        }
+
+        var grid = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var icon = new TextBlock { Text = "\uE8A5", FontFamily = new System.Windows.Media.FontFamily("Segoe MDL2 Assets"), FontSize = 16,
+                                   Foreground = accent, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(new TextBlock { Text = file.FileName, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = file.FileName });
+        text.Children.Add(new TextBlock { Text = $"{file.SizeText} · added {file.CreatedAt.ToLocalTime():d MMM yyyy}", FontSize = 11, Foreground = secondary });
+
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal };
+        buttons.Children.Add(IconButton("\uE8E5", "Open", accent, () => VaultGuard.WPF.Helpers.AttachmentFiles.OpenAsync(Attachments!, file)));
+        buttons.Children.Add(IconButton("\uE74E", "Save a copy", accent, () => SaveAttachmentAsync(file)));
+        buttons.Children.Add(IconButton("\uE74D", "Delete", System.Windows.Media.Brushes.IndianRed, () => DeleteAttachmentAsync(file)));
+
+        Grid.SetColumn(icon, 0); Grid.SetColumn(text, 1); Grid.SetColumn(buttons, 2);
+        grid.Children.Add(icon); grid.Children.Add(text); grid.Children.Add(buttons);
+        var row = new Border
+        {
+            Child = grid, Padding = new Thickness(10, 6, 4, 6), CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 0, 0, 4),
+            BorderThickness = new Thickness(1), BorderBrush = TryFindResource("ModernBorderBrush") as System.Windows.Media.Brush,
+            Background = TryFindResource("ModernFormBackgroundBrush") as System.Windows.Media.Brush
+        };
+        row.MouseLeftButtonUp += async (_, e) =>
+        {
+            if (e.ClickCount != 1 || e.OriginalSource is DependencyObject d && FindParent<Button>(d) != null) return;
+            try { await VaultGuard.WPF.Helpers.AttachmentFiles.OpenAsync(Attachments!, file); }
+            catch (Exception ex) { ToastService.Instance.Error($"Couldn't open the file: {ex.Message}"); }
+        };
+        row.Cursor = Cursors.Hand;
+        return row;
+    }
+
+    private static T? FindParent<T>(DependencyObject child) where T : DependencyObject
+    {
+        for (var d = child; d != null; d = System.Windows.Media.VisualTreeHelper.GetParent(d))
+            if (d is T t) return t;
+        return null;
+    }
+
+    private async Task SaveAttachmentAsync(AttachmentInfo file)
+    {
+        var dialog = new Microsoft.Win32.SaveFileDialog { FileName = file.FileName, Title = "Save a copy of the attachment" };
+        var ext = System.IO.Path.GetExtension(file.FileName);
+        dialog.Filter = string.IsNullOrEmpty(ext) ? "All files|*.*" : $"{ext.TrimStart('.').ToUpperInvariant()} file|*{ext}|All files|*.*";
+        if (dialog.ShowDialog() != true) return;
+        await VaultGuard.WPF.Helpers.AttachmentFiles.SaveAsAsync(Attachments!, file, dialog.FileName);
+        ToastService.Instance.Success($"Saved {System.IO.Path.GetFileName(dialog.FileName)} (not encrypted there).");
+    }
+
+    private async Task DeleteAttachmentAsync(AttachmentInfo file)
+    {
+        var confirm = new ModernWpf.Controls.ContentDialog
+        {
+            Title = "Delete attachment?",
+            Content = $"\"{file.FileName}\" will be removed from this item. This can't be undone.",
+            PrimaryButtonText = "Delete", CloseButtonText = "Cancel", DefaultButton = ModernWpf.Controls.ContentDialogButton.Close
+        };
+        ConfigureDialogForCentering(confirm);
+        if (await confirm.ShowAsync() != ModernWpf.Controls.ContentDialogResult.Primary) return;
+        await Attachments!.DeleteAsync(file.Id);
+        await LoadAttachmentsAsync(file.ItemId);
+        ToastService.Instance.Success($"Deleted {file.FileName}");
+    }
+
+    private async void AddAttachmentButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedItem == null) return;
+        var dialog = new Microsoft.Win32.OpenFileDialog { Multiselect = true, Title = "Attach files" };
+        if (dialog.ShowDialog() == true) await AddAttachmentsAsync(_selectedItem.Id, dialog.FileNames);
+    }
+
+    private void AttachmentsSection_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) && _selectedItem != null ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private async void AttachmentsSection_Drop(object sender, DragEventArgs e)
+    {
+        if (_selectedItem == null || e.Data.GetData(DataFormats.FileDrop) is not string[] paths) return;
+        e.Handled = true;
+        await AddAttachmentsAsync(_selectedItem.Id, paths.Where(System.IO.File.Exists));
+    }
+
+    private async Task AddAttachmentsAsync(int itemId, IEnumerable<string> paths)
+    {
+        if (Attachments is not { } svc) return;
+        var added = 0;
+        foreach (var path in paths)
+        {
+            try
+            {
+                var size = new System.IO.FileInfo(path).Length;
+                if (size > IAttachmentService.MaxFileBytes)
+                {
+                    ToastService.Instance.Warning($"{System.IO.Path.GetFileName(path)} is too big (files can be up to {IAttachmentService.MaxFileBytes / (1024 * 1024)} MB).");
+                    continue;
+                }
+                var bytes = await System.IO.File.ReadAllBytesAsync(path);
+                await svc.AddAsync(itemId, System.IO.Path.GetFileName(path), MimeType(path), bytes);
+                Array.Clear(bytes);
+                added++;
+            }
+            catch (Exception ex)
+            {
+                VaultGuard.Services.Logging.AppLogger.Warning("Couldn't attach a file", ex);
+                ToastService.Instance.Error($"Couldn't attach {System.IO.Path.GetFileName(path)}: {ex.Message}");
+            }
+        }
+        await LoadAttachmentsAsync(itemId);
+        if (added > 0) ToastService.Instance.Success(added == 1 ? "File attached" : $"{added} files attached");
+    }
+
+    private static string MimeType(string path) => System.IO.Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".pdf" => "application/pdf", ".png" => "image/png", ".jpg" or ".jpeg" => "image/jpeg", ".gif" => "image/gif",
+        ".webp" => "image/webp", ".txt" => "text/plain", ".csv" => "text/csv", ".json" => "application/json",
+        ".zip" => "application/zip", ".doc" => "application/msword",
+        ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ".xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ".pem" or ".key" or ".crt" => "application/x-pem-file",
+        _ => "application/octet-stream"
+    };
+
+    private async void CopyNotesButton_Click(object sender, RoutedEventArgs e)
+    {
+        var notes = _protectedNotesPlain;
+        if (string.IsNullOrWhiteSpace(notes) || _selectedItem == null) return;
+
+        // A protected note needs the same Windows Hello check as revealing it, unless it's already revealed.
+        if (VaultGuard.Services.Utilities.ProtectedItemHelper.IsProtected(_selectedItem) && !_notesRevealed)
+        {
+            try
+            {
+                if (await _hello.IsAvailableAsync()
+                    && await _hello.VerifyAsync("Verify it's you to copy this protected note") != Services.HelloResult.Success)
+                {
+                    ToastService.Instance.Warning("Verification required to copy this protected note.");
+                    return;
+                }
+            }
+            catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Warning("Windows Hello check failed", ex); }
+        }
+
+        if (VaultGuard.WPF.Helpers.SecureClipboard.Copy(notes))
+            ToastService.Instance.Success(VaultGuard.WPF.Helpers.SecureClipboard.CopiedMessage("Notes"));
+        else
+            ToastService.Instance.Error("Couldn't copy — the clipboard is busy. Try again.");
+    }
+
     private void CopyWebsiteButton_Click(object sender, RoutedEventArgs e)
     {
         var field = GetElement<Controls.ReadOnlyField>("DetailWebsite");
@@ -1054,6 +1264,10 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
             SetText("DetailCardCvv",    string.IsNullOrWhiteSpace(cc?.CVV) ? "—" : new string('•', cc!.CVV!.Length));
             SetText("DetailCardType",   cc?.CardType.ToString() ?? "—");
             SetText("DetailCardBank",   string.IsNullOrWhiteSpace(cc?.IssuingBank) ? "—" : cc!.IssuingBank!);
+            var bankPhone = CardPhone(cc);
+            if (GetElement<TextBlock>("DetailCardPhone") is { } phoneText) phoneText.Text = bankPhone ?? string.Empty;
+            if (GetElement<StackPanel>("DetailCardPhonePanel") is { } phonePanel)
+                phonePanel.Visibility = string.IsNullOrWhiteSpace(bankPhone) ? Visibility.Collapsed : Visibility.Visible;
 
             website = cc?.BankWebsite ?? string.Empty;
         }
@@ -1163,6 +1377,8 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
 
                 var revealBtn = GetElement<Button>("RevealNotesButton");
                 if (revealBtn != null) revealBtn.Visibility = isProtected ? Visibility.Visible : Visibility.Collapsed;
+                var copyNotesBtn = GetElement<Button>("CopyNotesButton");
+                if (copyNotesBtn != null) copyNotesBtn.Visibility = string.IsNullOrWhiteSpace(notes) ? Visibility.Collapsed : Visibility.Visible;
                 SetRevealNotesButtonState(false);
 
                 if (isProtected)
@@ -1188,6 +1404,7 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
         catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Error($"Operation failed", ex); }
 
         // Custom fields — always visible, refresh list
+        _ = LoadAttachmentsAsync(item.Id);
         try { RefreshDetailCustomFields(); }
         catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Error($"Operation failed", ex); }
 

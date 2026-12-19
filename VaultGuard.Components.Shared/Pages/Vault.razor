@@ -289,8 +289,20 @@
                     }
                     @DetailField("Card Type", card?.CardType.ToString())
                     @DetailField("Issuing Bank", card?.IssuingBank)
+                    @if (!string.IsNullOrWhiteSpace(card?.BankPhoneNumber))
+                    {
+                        @DetailField("Bank Phone", card!.BankPhoneNumber, copyable: true)
+                    }
+                    @if (!string.IsNullOrWhiteSpace(card?.CustomerServicePhone))
+                    {
+                        @DetailField("Customer Service", card!.CustomerServicePhone, copyable: true)
+                    }
+                    @if (!string.IsNullOrWhiteSpace(card?.FraudAlertPhone))
+                    {
+                        @DetailField("Fraud Line", card!.FraudAlertPhone, copyable: true)
+                    }
                     @DetailLinkField("Online Banking", card?.OnlineBankingUrl)
-                    @DetailField("Notes", card?.Notes)
+                    @DetailField("Notes", card?.Notes, copyable: true)
                 }
                 else if (selectedItem.Type == ItemType.SecureNote)
                 {
@@ -314,7 +326,7 @@
                         @DetailField("Guest Network", wifi!.GuestNetworkName)
                         @DetailPasswordField("Guest Password", wifi!.GuestNetworkPassword, "guest")
                     }
-                    @DetailField("Notes", wifi?.Notes)
+                    @DetailField("Notes", wifi?.Notes, copyable: true)
                 }
                 else if (selectedItem.Type == ItemType.Passkey)
                 {
@@ -328,13 +340,13 @@
                     {
                         @DetailField("Last Used", pk.LastUsedAt.Value.ToLocalTime().ToString("MMM d, yyyy HH:mm"))
                     }
-                    @DetailField("Notes", pk?.Notes)
+                    @DetailField("Notes", pk?.Notes, copyable: true)
                 }
                 else if (selectedItem.Type == ItemType.Identity)
                 {
                     @DetailField("Username", selectedItem.Username, copyable: true)
                     @DetailLinkField("Website", selectedItem.WebsiteUrl)
-                    @DetailField("Notes", selectedItem.Description)
+                    @DetailField("Notes", selectedItem.Description, copyable: true)
                 }
 
                 @* ── Shared: description / notes (non-SecureNote) ── *@
@@ -348,6 +360,9 @@
                 {
                     @DetailNoteField("Imported notes", selectedItem.LoginItem.Notes)
                 }
+
+                @* ── Attachments (encrypted files kept with the item) ── *@
+                <ItemAttachments ItemId="@selectedItem.Id" />
 
                 @* ── Tags ── *@
                 @if (selectedItem.Tags.Any())
@@ -1019,8 +1034,17 @@
         b.AddAttribute(21, "style", "flex: 1; min-width: 0;");
 
         b.OpenElement(30, "div");
-        b.AddAttribute(31, "style", "font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--mud-palette-text-secondary); text-transform: uppercase; margin-bottom: 4px;");
-        b.AddContent(32, label);
+        b.AddAttribute(31, "style", "display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;");
+        b.OpenElement(32, "span");
+        b.AddAttribute(33, "style", "font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--mud-palette-text-secondary); text-transform: uppercase;");
+        b.AddContent(34, label);
+        b.CloseElement();
+        b.OpenComponent<MudIconButton>(35);
+        b.AddAttribute(36, "Icon", Icons.Material.Filled.ContentCopy);
+        b.AddAttribute(37, "Size", Size.Small);
+        b.AddAttribute(38, "Title", $"Copy {label}");
+        b.AddAttribute(39, "OnClick", EventCallback.Factory.Create<Microsoft.AspNetCore.Components.Web.MouseEventArgs>(this, async () => await CopyAsync(value, label)));
+        b.CloseComponent();
         b.CloseElement();
 
         b.OpenElement(40, "div");

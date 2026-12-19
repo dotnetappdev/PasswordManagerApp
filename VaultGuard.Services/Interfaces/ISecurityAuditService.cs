@@ -49,6 +49,13 @@ public sealed class VaultHealthReport
     /// <summary>Logins whose website uses an insecure http:// URL (Watchtower "Unsecured Websites").</summary>
     public IReadOnlyList<SecurityAuditEntry> UnsecuredWebsites { get; init; } = System.Array.Empty<SecurityAuditEntry>();
 
+    /// <summary>
+    /// The same login saved more than once (same website and username) — common after importing from several
+    /// password managers. A tidy-up suggestion; not counted as a security issue. Each group's Detail says why.
+    /// </summary>
+    public IReadOnlyList<ReusedPasswordGroup> DuplicateLogins { get; init; } = System.Array.Empty<ReusedPasswordGroup>();
+    public int DuplicateCount => DuplicateLogins.Sum(g => g.Count);
+
     public int WeakCount => WeakPasswords.Count;
     public int ReusedCount => ReusedPasswords.Sum(g => g.Count);
     public int OldCount => OldPasswords.Count;

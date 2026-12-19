@@ -93,6 +93,8 @@ public sealed class SecurityAuditService : ISecurityAuditService
                 unsecured.Add(new SecurityAuditEntry { ItemId = item.Id, Title = entry.Title, Detail = "http:// — not encrypted" });
         }
 
+        var duplicates = FindDuplicateLogins(list);
+
         var reused = byPassword.Values
             .Where(g => g.Count > 1)
             .Select(g => new ReusedPasswordGroup { Items = g })
@@ -134,9 +136,36 @@ public sealed class SecurityAuditService : ISecurityAuditService
             MissingTwoFactor = missing2fa,
             UnsecuredWebsites = unsecured,
             PasskeysAvailable = passkeys,
+            DuplicateLogins = duplicates,
             TwoFactorFromDirectory = useDirectory
         };
     }
+
+    /// <summary>
+    /// Logins saved more than once: same site (host; SiteMatcher.Host drops "www.") and same username (ignoring case and spaces).
+    /// Newest first in each group, so the one to keep is on top.
+    /// </summary>
+    public static List<ReusedPasswordGroup> FindDuplicateLogins(IEnumerable<PasswordItem> items) =>
+        items
+            .Where(i => i.Type == ItemType.Login && !i.IsDeleted)
+            .Select(i => (Item: i,
+                          Host: BrowserLink.SiteMatcher.Host(GetWebsite(i) ?? ""),
+                          User: (i.LoginItem?.Username ?? i.Username ?? "").Trim().ToLowerInvariant()))
+            .Where(x => x.Host != null && x.User.Length > 0)
+            .GroupBy(x => (Host: x.Host!, x.User))
+            .Where(g => g.Count() > 1)
+            .Select(g => new ReusedPasswordGroup
+            {
+                Items = g.OrderByDescending(x => x.Item.LastModified)
+                    .Select((x, n) => new SecurityAuditEntry
+                    {
+                        ItemId = x.Item.Id,
+                        Title = string.IsNullOrWhiteSpace(x.Item.Title) ? "(untitled)" : x.Item.Title,
+                        Detail = $"{g.Key.User} on {g.Key.Host}" + (n == 0 ? " · newest" : $" · changed {x.Item.LastModified.ToLocalTime():d MMM yyyy}")
+                    }).ToList()
+            })
+            .OrderByDescending(g => g.Count)
+            .ToList();
 
     private static string? GetPassword(PasswordItem item)
         => item.LoginItem?.Password ?? item.Password;

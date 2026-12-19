@@ -278,6 +278,15 @@ public sealed partial class SecurityPage : Page
                 Entries = report.PasskeysAvailable.ToList()
             });
 
+        if (report.DuplicateLogins.Count > 0)
+            sections.Add(new IssueSection
+            {
+                Icon = "\uE8C8", Color = ParseBrush("#64748B"),
+                Heading = $"Duplicate logins ({report.DuplicateLogins.Count} groups)",
+                Subtitle = "The same login (website and username) is saved more than once, often after importing from another password manager. Keep the newest and delete the others.",
+                Entries = report.DuplicateLogins.SelectMany(g => g.Items).ToList()
+            });
+
         IssueSectionsList.ItemsSource = sections;
         AllClearBorder.Visibility = (report.TotalIssues == 0 && report.MissingTwoFactorCount == 0 && _breachedEntries.Count == 0)
             ? Visibility.Visible
