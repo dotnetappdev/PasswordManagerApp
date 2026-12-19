@@ -483,7 +483,9 @@ public class LoginViewModel : BaseViewModel
                 if (_twoFactorService != null && !RequiresTwoFactor)
                 {
                     var status = await _twoFactorService.GetTwoFactorStatusAsync(SelectedUser.Id);
-                    if (status.IsEnabled)
+                    // A code accepted recently on this PC (Settings → "Ask for the authenticator code") lets the
+                    // master password alone unlock until that window ends.
+                    if (status.IsEnabled && !VaultGuard.WPF.Services.WpfSecuritySettings.TwoFactorTrust.IsTrusted(SelectedUser.Id))
                     {
                         var passwordOk = await _userProfileService.VerifyMasterPasswordAsync(SelectedUser.Id, MasterPassword);
                         if (!passwordOk)
@@ -691,6 +693,13 @@ public class LoginViewModel : BaseViewModel
                 return;
             }
 
+            // Within the remembered window the code step is skipped: show the master password (and Windows Hello).
+            if (VaultGuard.WPF.Services.WpfSecuritySettings.TwoFactorTrust.IsTrusted(user.Id))
+            {
+                RequiresTwoFactor = false;
+                return;
+            }
+
             var hasCachedPassword = await _masterPasswordCacheService.HasCachedMasterPasswordAsync(user.Id);
             RequiresTwoFactor = hasCachedPassword;
         }
@@ -872,6 +881,8 @@ public class LoginViewModel : BaseViewModel
                     : "That code didn't match. Try again.";
                 return false;
             }
+
+            VaultGuard.WPF.Services.WpfSecuritySettings.TwoFactorTrust.Remember(SelectedUser.Id);
 
             var cachedPassword = await _masterPasswordCacheService.GetCachedMasterPasswordAsync(SelectedUser.Id);
             if (string.IsNullOrEmpty(cachedPassword))

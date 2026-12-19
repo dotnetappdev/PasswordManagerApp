@@ -10,3 +10,5 @@ Windows Registry Editor Version 5.00
 "ClipboardClearMaxSeconds"=dword:0000001e
 ; always lock when Windows locks or sleeps
 "LockOnWindowsLock"=dword:00000001
+; remember the authenticator code for at most 30 minutes (0x1e); 0 = always ask
+"TwoFactorRememberMaxMinutes"=dword:0000001e

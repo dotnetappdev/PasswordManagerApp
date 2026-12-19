@@ -32,6 +32,23 @@ internal static class WpfSecuritySettings
         ReadInt(VaultSecuritySettings.ClipboardClearSecondsKey, VaultSecuritySettings.DefaultClipboardClearSeconds, 0, 3600),
         VaultGuardPolicy.Read()).Seconds;
 
+    /// <summary>How long an accepted authenticator code is remembered (minutes; 0 = every time; -1 = until
+    /// Windows sign-out), capped by organization policy.</summary>
+    public static int TwoFactorRememberMinutes => TwoFactorRemember.Resolve(StoredTwoFactorRememberMinutes, VaultGuardPolicy.Read());
+
+    public static int StoredTwoFactorRememberMinutes
+    {
+        get
+        {
+            var settings = SettingsViewModel.LoadLocalSettings();
+            return settings.TryGetValue(TwoFactorRemember.SettingKey, out var raw) && int.TryParse(raw, out var v)
+                ? TwoFactorRemember.Sanitize(v) : TwoFactorRemember.Default;
+        }
+    }
+
+    /// <summary>The app-wide remembered-code check (volatile registry store).</summary>
+    public static TwoFactorTrust TwoFactorTrust { get; } = new(new WpfTwoFactorTrustStore(), () => TwoFactorRememberMinutes);
+
     public static bool LockOnSystemLock
     {
         get

@@ -745,6 +745,23 @@
                         </StackPanel>
 
                         <StackPanel Margin="8">
+                            <TextBlock Text="Ask for the authenticator code"
+                                      Style="{StaticResource ModernCaptionStyle}"
+                                      FontWeight="SemiBold"/>
+                            <ComboBox x:Name="TwoFactorRememberComboBox"
+                                     ItemsSource="{Binding TwoFactorRememberOptions}"
+                                     DisplayMemberPath="Label"
+                                     SelectedValuePath="Value"
+                                     SelectedValue="{Binding TwoFactorRememberMinutes, Mode=TwoWay}"
+                                     SelectionChanged="SessionTimeoutComboBox_SelectionChanged"
+                                     ToolTip="With two-step sign-in on: how often unlocking asks for the code from your authenticator app. In between, your master password or Windows Hello unlocks on its own."
+                                     Style="{StaticResource ModernComboBoxStyle}"
+                                     MinWidth="200"/>
+                            <TextBlock Text="{Binding TwoFactorRememberExplanation}" TextWrapping="Wrap" MaxWidth="320" Margin="0,4,0,0"
+                                       Style="{StaticResource ModernCaptionStyle}" Opacity="0.8"/>
+                        </StackPanel>
+
+                        <StackPanel Margin="8">
                             <TextBlock Text="Quick Access shortcut"
                                       Style="{StaticResource ModernCaptionStyle}"
                                       FontWeight="SemiBold"/>

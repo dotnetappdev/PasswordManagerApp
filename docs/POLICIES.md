@@ -37,6 +37,20 @@ straight away, closes any open item or password dialog, clears what was on scree
 shows the sign-in page ("locked because this device was locked"). The browser extension then reports the vault
 as locked until you unlock the app.
 
+## How often the authenticator code is asked for
+
+With two-step sign-in on, the Windows app and the phone/desktop app can remember an accepted authenticator code
+so unlocking doesn't ask for it every time: Settings → Security (Windows) or Lock & Clipboard (app) →
+**Ask for the authenticator code**: *Every time I unlock* (default), *Once every 30 minutes*, *Once an hour*, or
+*Once until I sign out of Windows* (*until I close the app* on phones).
+
+- Inside that window, unlocking still needs the master password, Windows Hello or biometrics; only the code step is
+  skipped. Outside it, the code is asked for again, and in the code-only quick unlock the code is the factor.
+- The time counts from when the code was entered. Shortening the setting, or choosing *Every time*, applies at once.
+- Windows keeps the "code accepted at" time in a volatile registry key (`HKCU\Software\VaultGuard\TwoFactorTrust`,
+  encrypted with DPAPI) that Windows deletes when you sign out or restart. The phone app keeps it in memory only.
+- The web app always asks: a server can't tell one browser from another.
+
 ## Organization policy (Group Policy / Intune)
 
 These values live under `SOFTWARE\Policies\VaultGuard` in `HKEY_LOCAL_MACHINE` (whole PC) or
@@ -47,6 +61,7 @@ These values live under `SOFTWARE\Policies\VaultGuard` in `HKEY_LOCAL_MACHINE` (
 | `AutoLockMaxMinutes` | Longest time Vault Guard may stay unlocked while idle (1–1440). Users can pick shorter times, or "Same as Windows" if Windows locks sooner, but not longer ones or "Never". |
 | `ClipboardClearMaxSeconds` | Longest time a copied value may stay on the clipboard (5–3600). "Never" is no longer offered. |
 | `LockOnWindowsLock` | `1` = always lock when Windows locks or sleeps; the setting is greyed out. |
+| `TwoFactorRememberMaxMinutes` | Longest time an accepted authenticator code is remembered (0–1440). `0` = ask at every unlock. "Once until I sign out" is then not offered. |
 
 Settings shows "Your organization requires…" when a limit applies. The apps re-read the policy at every check,
 so changes take effect without restarting the app. The web app applies the policy of the server it runs on.

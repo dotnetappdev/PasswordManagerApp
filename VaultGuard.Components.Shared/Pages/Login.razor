@@ -749,7 +749,7 @@
                 // If this account has 2FA enabled, collect the authenticator code before completing login.
                 // (TwoFactorEnabled is the flag TwoFactorService actually sets on setup — IsTwoFactorEnabled
                 // is a separate, unrelated flag used only by the API's SMS-based 2FA controller.)
-                if (AuthService.CurrentUser?.TwoFactorEnabled == true)
+                if (AuthService.CurrentUser?.TwoFactorEnabled == true && !CodeRecentlyAccepted)
                 {
                     show2fa = true;
                     twoFactorCode = string.Empty;
@@ -791,6 +791,11 @@
     }
 
     // ── Two-factor prompt (shown after the master password is accepted for a 2FA-enabled account) ──
+    // The phone/desktop app can remember an accepted code for a while (Settings → "Ask for the authenticator
+    // code"); the web app doesn't register TwoFactorTrust, so it always asks.
+    private VaultGuard.Services.Security.TwoFactorTrust? TwoFactorTrust =>
+        Services.GetService(typeof(VaultGuard.Services.Security.TwoFactorTrust)) as VaultGuard.Services.Security.TwoFactorTrust;
+    private bool CodeRecentlyAccepted => TwoFactorTrust?.IsTrusted(AuthService.CurrentUser?.Id) == true;
     private bool show2fa;
     private string twoFactorCode = string.Empty;
     private bool twoFactorError;
@@ -829,6 +834,7 @@
             var ok = await twoFactor.VerifyTwoFactorCodeAsync(userId, code, isBackup);
             if (ok)
             {
+                TwoFactorTrust?.Remember(userId);
                 Snackbar.Add("Login successful!", Severity.Success);
                 Navigation.NavigateTo("/");
             }
@@ -1147,7 +1153,7 @@
             var success = await AuthService.LoginAsync(creds.Email, creds.Password);
             if (success)
             {
-                if (AuthService.CurrentUser?.TwoFactorEnabled == true)
+                if (AuthService.CurrentUser?.TwoFactorEnabled == true && !CodeRecentlyAccepted)
                 {
                     show2fa = true;
                     twoFactorCode = string.Empty;
