@@ -229,8 +229,93 @@ public sealed partial class SecurityPage : Page
         }
     }
 
+    // ── Fix next (shared VaultHealthFixes): one-click https / duplicate removal, otherwise open the item ──
+    private void RenderFixNext(VaultHealthReport report)
+    {
+        var breached = _breachedEntries.Count > 0 ? _breachedEntries : KnownBreaches();
+        var fixes = VaultGuard.Services.Services.VaultHealthFixes.Next(report, breached, max: 6);
+        FixNextBorder.Visibility = fixes.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        FixNextSubtitle.Text = $"  ·  {VaultGuard.Services.Services.VaultHealthFixes.Total(report, breached.Count)} thing(s) to improve";
+        FixNextList.Children.Clear();
+        var secondary = (Brush)FindResource("ModernTextSecondaryBrush");
+        foreach (var fix in fixes)
+        {
+            var row = new Grid { Margin = new Thickness(0, 4, 0, 4) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var text = new StackPanel();
+            text.Children.Add(new TextBlock { Text = fix.Title, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+            text.Children.Add(new TextBlock { Text = fix.Problem, FontSize = 12, Foreground = secondary });
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (!fix.OneClick && fix.Url is { } url)
+            {
+                var site = new Button { Content = fix.Kind == VaultGuard.Services.Services.HealthFixKind.TwoFactor ? "How to" : "Open site", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(6, 0, 0, 0), Tag = url };
+                site.Click += EntryLink_Click;
+                buttons.Children.Add(site);
+            }
+            var main = new Button
+            {
+                Content = fix.OneClick ? fix.ActionLabel : fix.Kind == VaultGuard.Services.Services.HealthFixKind.TwoFactor ? "Add code" : "Change password",
+                Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(6, 0, 0, 0),
+                Style = (Style)FindResource("ModernPrimaryButtonStyle")
+            };
+            var captured = fix;
+            main.Click += async (_, _) => await FixAsync(captured, main);
+            buttons.Children.Add(main);
+            Grid.SetColumn(buttons, 1);
+            row.Children.Add(text); row.Children.Add(buttons);
+            FixNextList.Children.Add(row);
+        }
+    }
+
+    /// <summary>Breached passwords from the last Watchtower check (no network call).</summary>
+    private List<SecurityAuditEntry> KnownBreaches()
+    {
+        if (CurrentUserId is not { } userId) return new();
+        var byId = _items.ToDictionary(i => i.Id);
+        const string prefix = VaultGuard.Services.Services.WatchtowerAlerts.Breached + ":";
+        return VaultGuard.WPF.Services.WpfWatchtower.Store.Load(userId).Known
+            .Where(k => k.StartsWith(prefix, StringComparison.Ordinal))
+            .Select(k => int.TryParse(k[prefix.Length..], out var id) && byId.TryGetValue(id, out var it) ? it : null)
+            .Where(it => it != null)
+            .Select(it => new SecurityAuditEntry { ItemId = it!.Id, Title = it.Title ?? "(untitled)", Link = SiteSecurityDirectory.ChangePasswordUrl(it.WebsiteUrl) })
+            .ToList();
+    }
+
+    private async Task FixAsync(VaultGuard.Services.Services.HealthFix fix, Button button)
+    {
+        if (!fix.OneClick)
+        {
+            (Application.Current.MainWindow as MainWindow)?.OpenItem(fix.ItemId);
+            return;
+        }
+        if (_serviceProvider == null) return;
+        button.IsEnabled = false;
+        try
+        {
+            // Through a fresh database context (the items here are decrypted in memory), then drop the stale
+            // copies from the app's shared context so every page shows the change.
+            using var scope = _serviceProvider.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<VaultGuard.DAL.VaultGuardDbContext>();
+            var service = new VaultGuard.Services.PasswordItemService(db, _serviceProvider.GetService<VaultGuard.Services.Security.ICurrentVaultUser>());
+            var message = await VaultGuard.Services.Services.VaultHealthFixes.ApplyAsync(fix, service);
+            if (_serviceProvider.GetService<VaultGuard.DAL.VaultGuardDbContext>() is { } shared)
+                foreach (var id in (fix.Others ?? Array.Empty<int>()).Append(fix.ItemId))
+                    VaultGuard.Services.Utilities.TrackedItems.Forget(shared, id);
+            VaultGuard.WPF.Services.ToastService.Instance.Success(message);
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            VaultGuard.Services.Logging.AppLogger.Warning("Health fix failed", ex);
+            VaultGuard.WPF.Services.ToastService.Instance.Error($"Couldn't fix {fix.Title}: {ex.Message}");
+            button.IsEnabled = true;
+        }
+    }
+
     private void Render(VaultHealthReport report)
     {
+        RenderFixNext(report);
         var color = ParseBrush(report.ColorHex);
 
         ScoreText.Text = report.Score.ToString();

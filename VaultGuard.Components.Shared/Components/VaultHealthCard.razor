@@ -1,0 +1,143 @@
+@* Vault health on the dashboard (web and phone/desktop app): the score, and the next few things to fix, with
+   one-click fixes where possible (switch an http:// address to https://, remove older duplicate copies) and
+   "Change password" for the rest. Breached passwords come from the last Watchtower check. *@
+@using Microsoft.Extensions.DependencyInjection
+@using VaultGuard.Services.Services
+@using VaultGuard.Components.Shared.Services
+@inject IServiceProvider Services
+@inject IAuthService AuthService
+@inject ISecurityAuditService AuditService
+@inject IPasswordRevealService RevealService
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+@inject NavigationManager Navigation
+
+@if (_report != null && _report.TotalCredentials > 0)
+{
+    <MudPaper Class="pa-4 rounded-lg mb-4" Elevation="2" data-testid="vault-health">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="4" Wrap="Wrap.Wrap">
+            <div style="position:relative; width:84px; height:84px; flex-shrink:0;">
+                <svg viewBox="0 0 36 36" width="84" height="84" style="transform:rotate(-90deg)">
+                    <circle cx="18" cy="18" r="15.9" fill="none" stroke="var(--mud-palette-divider)" stroke-width="3.2" />
+                    <circle cx="18" cy="18" r="15.9" fill="none" stroke="@_report.ColorHex" stroke-width="3.2" stroke-linecap="round"
+                            stroke-dasharray="@($"{_report.Score} 100")" pathLength="100" />
+                </svg>
+                <div style="position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:24px; font-weight:700;">@_report.Score</div>
+            </div>
+            <div style="flex:1; min-width:180px;">
+                <MudText Typo="Typo.h6" Style="font-weight:600">Vault health: <span style="color:@_report.ColorHex">@_report.Rating</span></MudText>
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                    @(_fixes.Count == 0 ? $"Nothing to fix across {_report.TotalCredentials} logins." : $"{_total} thing(s) to improve across {_report.TotalCredentials} logins. Start here:")
+                </MudText>
+            </div>
+            <MudButton Variant="Variant.Text" Color="Color.Primary" Href="/security" EndIcon="@Icons.Material.Filled.ChevronRight">All checks</MudButton>
+        </MudStack>
+        @foreach (var fix in _fixes)
+        {
+            var f = fix;
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3" Class="py-2" Style="border-top:1px solid var(--mud-palette-divider);">
+                <MudIcon Icon="@IconFor(f.Kind)" Color="@ColorFor(f.Kind)" Size="Size.Small" />
+                <div style="flex:1; min-width:0;">
+                    <MudText Typo="Typo.body1" Style="font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">@f.Title</MudText>
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary">@f.Problem</MudText>
+                </div>
+                @if (f.OneClick)
+                {
+                    <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" Disabled="_busy" OnClick="@(() => ApplyAsync(f))">@f.ActionLabel</MudButton>
+                }
+                else
+                {
+                    @if (!string.IsNullOrEmpty(f.Url))
+                    {
+                        <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" Href="@f.Url" Target="_blank"
+                                   EndIcon="@Icons.Material.Filled.OpenInNew">@(f.Kind == HealthFixKind.TwoFactor ? "How to" : "Site")</MudButton>
+                    }
+                    <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" OnClick="@(() => OnOpenItem.InvokeAsync(f.ItemId))">
+                        @(f.Kind == HealthFixKind.TwoFactor ? "Add code" : "Change password")
+                    </MudButton>
+                }
+            </MudStack>
+        }
+    </MudPaper>
+}
+
+@code {
+    /// <summary>Opens an item so its password (or authenticator key) can be changed.</summary>
+    [Parameter] public EventCallback<int> OnOpenItem { get; set; }
+
+    private VaultHealthReport? _report;
+    private IReadOnlyList<HealthFix> _fixes = Array.Empty<HealthFix>();
+    private int _total;
+    private bool _busy;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        for (var i = 0; i < 20 && AuthService.CurrentUser == null; i++) await Task.Delay(250);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            using var scope = Services.CreateScope();
+            var items = (await ItemsIn(scope).GetAllAsync()).ToList();
+            var readable = new List<PasswordItem>();
+            foreach (var item in items)
+                if (await LoginPasswordCrypto.DecryptIntoAsync(item, RevealService, JS)) readable.Add(item);
+            _report = AuditService.Analyze(readable);
+
+            // Breached passwords as found by the last Watchtower check (no network call here).
+            var breached = new List<SecurityAuditEntry>();
+            if (AuthService.CurrentUser?.Id is { } userId)
+            {
+                var known = new FileWatchtowerStateStore().Load(userId).Known;
+                var byId = readable.ToDictionary(i => i.Id);
+                foreach (var key in known.Where(k => k.StartsWith(WatchtowerAlerts.Breached + ":", StringComparison.Ordinal)))
+                    if (int.TryParse(key[(WatchtowerAlerts.Breached.Length + 1)..], out var id) && byId.TryGetValue(id, out var it))
+                        breached.Add(new SecurityAuditEntry { ItemId = id, Title = it.Title ?? "(untitled)",
+                            Link = SiteSecurityDirectory.ChangePasswordUrl(it.WebsiteUrl) });
+            }
+            _fixes = VaultHealthFixes.Next(_report, breached, max: 4);
+            _total = VaultHealthFixes.Total(_report, breached.Count);
+        }
+        catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Warning("Couldn't work out vault health", ex); }
+        await InvokeAsync(StateHasChanged);
+    }
+
+    // Its own database context, so it never clashes with the dashboard's own loading.
+    private IPasswordItemService ItemsIn(IServiceScope scope) => new VaultGuard.Services.PasswordItemService(
+        scope.ServiceProvider.GetRequiredService<VaultGuard.DAL.VaultGuardDbContext>(),
+        Services.GetService<VaultGuard.Services.Security.ICurrentVaultUser>());
+
+    private async Task ApplyAsync(HealthFix fix)
+    {
+        _busy = true;
+        try
+        {
+            using var scope = Services.CreateScope();
+            Snackbar.Add(await VaultHealthFixes.ApplyAsync(fix, ItemsIn(scope)), Severity.Success);
+        }
+        catch (Exception ex) { Snackbar.Add($"Couldn't fix {fix.Title}: {ex.Message}", Severity.Error); }
+        finally { _busy = false; }
+        await LoadAsync();
+    }
+
+    private static string IconFor(HealthFixKind k) => k switch
+    {
+        HealthFixKind.Breached => Icons.Material.Filled.GppBad,
+        HealthFixKind.Weak => Icons.Material.Filled.Warning,
+        HealthFixKind.Reused => Icons.Material.Filled.ContentCopy,
+        HealthFixKind.Unsecured => Icons.Material.Filled.LockOpen,
+        HealthFixKind.Duplicate => Icons.Material.Filled.FileCopy,
+        _ => Icons.Material.Filled.PhonelinkLock
+    };
+
+    private static Color ColorFor(HealthFixKind k) => k switch
+    {
+        HealthFixKind.Breached or HealthFixKind.Weak => Color.Error,
+        HealthFixKind.Reused or HealthFixKind.Unsecured => Color.Warning,
+        _ => Color.Info
+    };
+}

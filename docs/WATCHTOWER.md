@@ -3,6 +3,18 @@
 Security Center scores the vault and lists weak, reused, old and breached passwords, sites without https, missing
 2FA, passkey suggestions and duplicate logins (Windows app: **Security**; web / phone app: **Security Center**).
 
+## Vault health and "Fix next"
+
+The vault health score (0–100) comes with the next few things worth fixing — on the **dashboard** in the web and
+phone app, and under **Fix next** in the Windows app's Security page. Breached passwords (from the last Watchtower
+check) come first, then weak, reused, http:// sites, duplicates and missing 2FA.
+
+- **One click:** *Use https* switches the saved address from `http://` to `https://`; *Remove older copy* moves older
+  duplicate copies of a login to Recently Deleted (restorable). The newest copy is kept.
+- **Change password:** opens the item (and the site's change-password page, when known) so you can change it on the
+  website and save the new one. Vault Guard never changes a stored password on its own, because the site would still
+  have the old one.
+
 ## Watchtower alerts
 
 Once a week Vault Guard re-checks the vault on its own and tells you only about problems that are **new since the

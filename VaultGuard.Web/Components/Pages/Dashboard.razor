@@ -76,6 +76,7 @@ else
         </MudItem>
     </MudGrid>
 
+    <VaultGuard.Components.Shared.Components.VaultHealthCard OnOpenItem="@(id => Nav.NavigateTo($"/passwords?item={id}"))" />
     <VaultGuard.Components.Shared.Components.ExpiryRemindersCard Items="activeItemsForReminders" OnOpen="@(id => Nav.NavigateTo($"/passwords?item={id}"))" />
     <VaultGuard.Components.Shared.Components.WatchtowerAlertsPanel Background="true" />
 

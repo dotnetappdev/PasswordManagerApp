@@ -53,6 +53,7 @@
             </MudItem>
         </MudGrid>
 
+        <VaultGuard.Components.Shared.Components.VaultHealthCard OnOpenItem="@(id => Navigation.NavigateTo($"/password/{id}/edit"))" />
         <VaultGuard.Components.Shared.Components.ExpiryRemindersCard Items="active" OnOpen="@(id => Navigation.NavigateTo("/vault"))" />
         <VaultGuard.Components.Shared.Components.WatchtowerAlertsPanel Background="true" />
 
