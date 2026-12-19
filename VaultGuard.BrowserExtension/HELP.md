@@ -81,6 +81,11 @@ Tries connection methods in this order:
 5. Click "Generate Password"
 6. Click "Copy" or "Fill in Page"
 
+
+**On a sign-up page:** click the new-password box and choose **Use a strong password**, or press
+Ctrl+Shift+G. When you create the account, Vault Guard saves the login for you; you'll see
+"Saved to Vault Guard".
+
 ### Search Credentials
 1. Click the extension icon
 2. Use the search box at the top

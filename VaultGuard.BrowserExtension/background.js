@@ -155,6 +155,9 @@ class VaultGuardBackground {
         case 'captureLogin':
           sendResponse(await this.captureLogin(request, sender));
           break;
+        case 'rememberGeneratedPassword':
+          sendResponse(await this.rememberGeneratedPassword(request, sender));
+          break;
         case 'createEmailAlias': {
           // The site is the tab's real site; the app creates the alias with your SimpleLogin / addy.io account.
           const site = this.senderSite(sender);
@@ -532,6 +535,12 @@ class VaultGuardBackground {
 
   pendingKey(tabId) { return `pendingSave:${tabId}`; }
 
+  // A password the extension generated and filled on a sign-up / change-password form. Kept for 10 minutes
+  // (memory only) so that when that same password is submitted it's saved without asking.
+  static GENERATED_TTL_MS = 600000;
+
+  generatedKey(tabId) { return `generated:${tabId}`; }
+
   async sessionStore() {
     return ext.storage.session ?? { // older browsers: keep it in this worker's memory
       _m: (this._pendingMem ??= {}),
@@ -562,11 +571,86 @@ class VaultGuardBackground {
     const prefs = await this.neverSaveSites();
     if (!prefs.enabled || prefs.list.includes(site.host)) return { success: false, skipped: true };
     const store = await this.sessionStore();
+    const gen = await this.readGenerated(sender);
+    // Auto-save only for a real submit of the generated password; a guess (the field vanished, the page closed)
+    // still asks, because a cancelled sign-up looks the same.
+    const generated = !!gen && gen.password === password && !request.guess;
     await store.set({ [this.pendingKey(sender.tab.id)]: {
-      host: site.host, url: site.url, username: String(request.username || '').slice(0, 512), password,
-      isNew: !!request.isNew, at: Date.now()
+      host: site.host, url: site.url, username: String(request.username || (generated ? gen.username : '') || '').slice(0, 512), password,
+      isNew: !!request.isNew || generated, generated, at: Date.now()
+    } });
+    if (!generated) return { success: true };
+    // A password we generated and the user then submitted: save it straight away, no question needed.
+    const saved = await this.autoSaveGenerated(sender).catch(() => null);
+    return { success: true, ...(saved || {}) };
+  }
+
+  async rememberGeneratedPassword(request, sender) {
+    const site = this.senderSite(sender);
+    const password = typeof request.password === 'string' ? request.password : '';
+    if (!site || !sender?.tab?.id || !password || password.length > 4096) return { success: false };
+    const store = await this.sessionStore();
+    await store.set({ [this.generatedKey(sender.tab.id)]: {
+      host: site.host, url: site.url, username: String(request.username || '').slice(0, 512), password, at: Date.now()
     } });
     return { success: true };
+  }
+
+  async readGenerated(sender) {
+    if (!sender?.tab?.id) return null;
+    const store = await this.sessionStore();
+    const key = this.generatedKey(sender.tab.id);
+    const g = (await store.get(key))[key];
+    if (!g) return null;
+    const site = this.senderSite(sender);
+    const sameSite = site && (site.host === g.host || site.host.endsWith('.' + g.host) || g.host.endsWith('.' + site.host));
+    if (!sameSite || Date.now() - g.at > VaultGuardBackground.GENERATED_TTL_MS) { await store.remove(key); return null; }
+    return g;
+  }
+
+  /**
+   * Saves the tab's pending login when it's a generated password: as a new login, or as the new password of
+   * the existing login for that username (the old one stays in the item's password history).
+   * Returns { autoSaved, created|updated } or null when it has to ask instead (app locked, not linked, several matches).
+   */
+  async autoSaveGenerated(sender) {
+    // The submit and the next page's check can both ask at once: one save, both get its answer.
+    const tab = sender?.tab?.id;
+    this._autoSaving ??= new Map();
+    if (this._autoSaving.has(tab)) {
+      const r = await this._autoSaving.get(tab);
+      if (r?.autoSaved) await (await this.sessionStore()).remove(this.pendingKey(tab)); // shown now: no notice later
+      return r;
+    }
+    const run = this.autoSaveGeneratedOnce(sender);
+    this._autoSaving.set(tab, run);
+    try { return await run; } finally { this._autoSaving.delete(tab); }
+  }
+
+  async autoSaveGeneratedOnce(sender) {
+    const p = await this.readPending(sender);
+    if (!p?.generated) return null;
+    const link = await this.refreshLink(true);
+    if (!link?.linked || !link?.paired || !link.unlocked) return null;
+    const r = await this.sendNativeMessage({ action: 'getCredentials', domain: p.host });
+    if (!r?.success && !Array.isArray(r?.credentials)) return null;
+    const creds = r.credentials || [];
+    const sameUser = creds.filter(c => (c.username || '').toLowerCase() === p.username.toLowerCase());
+    const store = await this.sessionStore();
+    if (sameUser.some(c => c.password === p.password)) {
+      await store.remove(this.pendingKey(sender.tab.id));
+      await store.remove(this.generatedKey(sender.tab.id));
+      return { autoSaved: true, already: true };
+    }
+    if (sameUser.length > 1 || (!p.username && creds.length > 0)) return null; // ambiguous: let the user pick
+    const existing = sameUser[0];
+    const saved = await this.savePendingLogin({ title: existing?.title || p.host, itemId: existing?.id }, sender);
+    if (!saved?.success) return null;
+    await store.remove(this.generatedKey(sender.tab.id));
+    const result = { autoSaved: true, created: !existing, updated: !!existing };
+    // The sign-up page usually navigates away before it can say so: the next page on this site shows the notice.
+    await store.set({ [this.pendingKey(sender.tab.id)]: { notice: result, host: p.host, at: Date.now() } });
+    return result;
   }
 
   async readPending(sender) {
@@ -586,6 +670,14 @@ class VaultGuardBackground {
   async getPendingSave(sender) {
     const p = await this.readPending(sender);
     if (!p) return { offer: null };
+    if (p.notice) {                                                  // saved on the page before: just say so
+      await (await this.sessionStore()).remove(this.pendingKey(sender.tab.id));
+      return Date.now() - p.at < 30000 ? { offer: null, ...p.notice } : { offer: null };
+    }
+    if (p.generated) {                                               // a generated password: save it without asking
+      const saved = await this.autoSaveGenerated(sender).catch(() => null);
+      if (saved) return { offer: null, ...saved };
+    }
     const link = await this.refreshLink(true);
     if (!link?.linked || !link?.paired) return { offer: null };
     if (!link.unlocked) return { offer: { mode: 'locked', host: p.host, username: p.username } };
@@ -604,7 +696,7 @@ class VaultGuardBackground {
 
   async savePendingLogin(request, sender) {
     const p = await this.readPending(sender);
-    if (!p) return { success: false, error: 'Nothing to save — the sign-in was too long ago.' };
+    if (!p || p.notice) return { success: false, error: 'Nothing to save — the sign-in was too long ago.' };
     const message = { action: 'saveLogin', domain: p.host, url: p.url, username: p.username, loginPassword: p.password,
                       title: String(request.title || p.host).slice(0, 200) };
     if (Number.isInteger(request.itemId)) message.itemId = request.itemId;

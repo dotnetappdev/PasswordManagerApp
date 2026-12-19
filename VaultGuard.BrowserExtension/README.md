@@ -44,8 +44,14 @@ you're on.
 - **One-time code copied after filling.** Filling a login that has an authenticator (from the in-page menu or
   the popup) copies its current 6-digit code, ready to paste on the 2-step page. Turn it off in the popup's
   Settings → Filling & saving.
-- **Strong password suggestion** on sign-up and change-password forms. It fills both the
-  "new" and "confirm" boxes.
+- **Strong password suggestion** on sign-up and change-password forms (or Ctrl+Shift+G in any password
+  box). It fills both the "new" and "confirm" boxes and is not copied to the clipboard. When you then
+  submit the form with that password, the login is **saved to Vault Guard automatically**, with no
+  prompt. On a change-password form the existing login is updated, and its old password stays in the item's
+  history. Auto-save needs a real submit: if the form just disappears (a closed dialog, a
+  single-page app that never submits), the usual "Save login?" card appears instead. While the app is
+  locked, it asks you to unlock and then save. The generated password is held only in the browser's
+  session memory, for 10 minutes.
 - **One-time codes** from logins that have an authenticator set up.
 - **Cards** at checkout: number, name, expiry and CVC.
 - **Authenticator QR detection.** When a site shows a 2FA setup QR code, the extension offers to

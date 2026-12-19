@@ -396,8 +396,7 @@
     if (!field) return toast('Select a password field first');
     const g = await send({ action: 'generatePassword', options: { length: 20, includeUppercase: true, includeLowercase: true, includeNumbers: true, includeSymbols: true } });
     if (!g?.password) return toast(g?.error || "Couldn't make a password");
-    if (field.type === 'password') fillNewPassword(field, g.password);
-    else { setValue(field, g.password); navigator.clipboard?.writeText(g.password).catch(() => {}); toast('Strong password filled and copied'); }
+    fillNewPassword(field, g.password);
   }
 
   async function fillCardHere(preferred) {
@@ -449,10 +448,50 @@
     pendingTimer = setTimeout(async () => { pendingChecks++; await runPendingFill(); if (pendingChecks < 40) schedulePendingFill(); }, pendingChecks === 0 ? 400 : 1500);
   }
 
+  // The generated password goes straight into the field(s) — not the clipboard — and the background remembers
+  // it (memory only, 10 minutes) so that signing up with it saves the login to Vault Guard without asking.
+  let generatedFill = null; // { field, pw }
+  let generatedWatch = 0;
+
   function fillNewPassword(field, pw) {
-    sameScope(field, ['new-password', 'password']).forEach(g => setValue(g, pw));
-    navigator.clipboard?.writeText(pw).catch(() => {});
-    toast('Strong password filled — save it in Vault Guard after signing up');
+    const targets = field.type === 'password' ? sameScope(field, ['new-password', 'password']) : [];
+    (targets.length ? targets : [field]).forEach(g => setValue(g, pw));
+    const scope = scopeOf(field);
+    send({ action: 'rememberGeneratedPassword', password: pw, username: usernameIn(scope, field) });
+    generatedFill = { field, pw, username: usernameIn(scope, field) };
+    clearInterval(generatedWatch);
+    generatedWatch = setInterval(watchGeneratedFill, 1000);
+    toast("Strong password filled — it's saved to Vault Guard when you sign up");
+  }
+
+  /**
+   * Single-page sign-ups often don't submit a form: once the field holding our generated password goes away
+   * (the app moved on), so the form may have been sent. That's only a guess (a closed dialog looks the same),
+   * so this offers to save rather than saving by itself.
+   */
+  function watchGeneratedFill() {
+    const g = generatedFill;
+    if (!g) return clearInterval(generatedWatch);
+    if (g.field.isConnected && isVisible(g.field)) {
+      if (g.field.value !== g.pw) { generatedFill = null; clearInterval(generatedWatch); } // the user typed their own
+      else { const u = usernameIn(scopeOf(g.field), g.field); if (u) g.username = u; }
+      return;
+    }
+    generatedFill = null;
+    clearInterval(generatedWatch);
+    submitGenerated(g);
+  }
+
+  async function submitGenerated(g) {
+    const r = await send({ action: 'captureLogin', username: g.username, password: g.pw, isNew: true, guess: true });
+    if (!showAutoSaved(r)) setTimeout(checkPendingSave, 1500);
+  }
+
+  function showAutoSaved(r) {
+    if (!r?.autoSaved) return false;
+    closeSaveCard();
+    if (!r.already) toast(r.updated ? 'Password updated in Vault Guard' : 'Saved to Vault Guard');
+    return true;
   }
 
   function fillCard(field, c) {
@@ -565,6 +604,7 @@
   // if a login for this site and username already exists with another password, whether to update it.
   const USER_KEY = '__vaultguard_last_username'; // two-step sign-ins: the username is typed on the page before
   let lastCaptureAt = 0;
+  let lastAutoSaved = 0;
   let saveCard = null;
 
   function rememberUsername(scope) {
@@ -593,17 +633,19 @@
     const fresh = pws.filter(p => attr(p, 'autocomplete') === 'new-password');
     const isNew = fresh.length > 0 || pws.length >= 2;
     const pw = fresh[0] || (pws.length >= 3 ? pws[1] : pws.length === 2 ? pws[0] : pws[0]);
-    send({ action: 'captureLogin', username: usernameIn(scope, pw), password: pw.value, isNew });
+    if (generatedFill && pws.includes(generatedFill.field)) { generatedFill = null; clearInterval(generatedWatch); }
+    send({ action: 'captureLogin', username: usernameIn(scope, pw), password: pw.value, isNew })
+      .then(r => { if (showAutoSaved(r)) { lastAutoSaved = Date.now(); send({ action: 'getPendingSave' }); } }); // shown here: clear the next page's notice
     if (!isNew && filledByUs.get(pw) !== pw.value && checked.get(pw) !== pw.value && pw.value.length >= 6) {
       checked.set(pw, pw.value);
       send({ action: 'checkPasswordReuse', password: pw.value }).then(r => { if (r?.matches?.length) showReuseWarning(pw, r.matches, r.site || HOST); });
     }
     // Single-page apps often don't navigate after signing in: look for the offer here too.
-    setTimeout(checkPendingSave, 2500);
+    setTimeout(() => { if (Date.now() - lastAutoSaved > 5000) checkPendingSave(); }, 2500);
   }
 
   const looksLikeSubmit = (b) => b.matches('button:not([type]), button[type="submit"], input[type="submit"], input[type="image"]')
-    || /(sign|log)\s*(in|on|up)|continue|next|submit|create|register|save|change|update/i.test(b.textContent || b.value || '');
+    || /(sign|log)\s*(in|on|up)|join|get\s*started|continue|next|submit|create|register|save|change|update|finish|done/i.test(b.textContent || b.value || '');
 
   document.addEventListener('submit', (e) => capture(e.target), true);
   document.addEventListener('click', (e) => {
@@ -618,6 +660,7 @@
     if (saveCard) return;
     const r = await send({ action: 'getPendingSave' });
     if (r?.offer) showSaveCard(r.offer);
+    else showAutoSaved(r); // a generated password submitted on the previous page was just saved
   }
 
   function closeSaveCard() { if (saveCard) { saveCard.remove(); saveCard = null; } }
@@ -759,6 +802,10 @@
   window.addEventListener('resize', position);
   document.addEventListener('mousedown', (e) => { if (menu && e.target !== menu.field && !e.composedPath().includes(host)) closeMenu(); }, true);
   document.addEventListener('focusin', (e) => { if (menu && e.target !== menu.field) closeMenu(); });
+  window.addEventListener('pagehide', () => {
+    const g = generatedFill;
+    if (g && g.field.isConnected && g.field.value === g.pw) { generatedFill = null; send({ action: 'captureLogin', username: g.username, password: g.pw, isNew: true, guess: true }); }
+  });
   setTimeout(checkPendingSave, 700); // a sign-in on the previous page may be waiting to be saved
   schedulePendingFill();             // opened by "Open & fill" from the popup?
   // The popup fills through content.js and copies the one-time code itself; it asks us to say so.
