@@ -812,6 +812,8 @@ public sealed partial class MainWindow : Window
 
         SetAuthenticationState(true);
         _ = RemindAboutExpiriesAsync();
+        _ = RunWatchtowerAsync(delayMs: 8000);
+        StartWatchtowerTimer();
         _ = Services.WpfEmergency.AfterUnlockAsync(_serviceProvider);
 
         try
@@ -890,6 +892,29 @@ public sealed partial class MainWindow : Window
             Services.ToastService.Instance.Show(text, Services.ToastType.Warning);
         }
         catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Warning("Couldn't check expiry reminders", ex); }
+    }
+
+    // ── Watchtower alerts: weekly, after unlocking, and checked every 6 hours while the vault stays open ──
+    private System.Windows.Threading.DispatcherTimer? _watchtowerTimer;
+
+    private void StartWatchtowerTimer()
+    {
+        if (_watchtowerTimer != null) return;
+        _watchtowerTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromHours(6) };
+        _watchtowerTimer.Tick += (_, _) => _ = RunWatchtowerAsync(0);
+        _watchtowerTimer.Start();
+    }
+
+    private async Task RunWatchtowerAsync(int delayMs)
+    {
+        try
+        {
+            if (delayMs > 0) await Task.Delay(delayMs); // after the vault page and the expiry nudge
+            if (!_isAuthenticated || _serviceProvider == null || _currentUserId is not { } userId) return;
+            var run = await Services.WpfWatchtower.RunAsync(_serviceProvider, userId, force: false);
+            if (_isAuthenticated && _currentUserId == userId) Services.WpfWatchtower.Notify(run);
+        }
+        catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Warning("Watchtower check failed", ex); }
     }
 
     /// <summary>True while a user is signed in and the vault is open.</summary>

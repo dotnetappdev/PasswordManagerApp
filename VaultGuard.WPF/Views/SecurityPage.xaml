@@ -112,6 +112,30 @@
                 </Grid>
             </Grid>
 
+            <!-- Watchtower alerts: weekly re-check that notifies about new problems only -->
+            <Border x:Name="WatchtowerBorder" Style="{StaticResource ModernCardStyle}" Padding="16" Margin="0,12,0,0">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <TextBlock Text="&#xEA8F;" FontFamily="Segoe MDL2 Assets" FontSize="18" Foreground="#2563EB" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="Watchtower alerts" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource ModernTextPrimaryBrush}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <TextBlock Text="Once a week, Vault Guard re-checks your vault and tells you only about new problems: passwords found in data breaches, new weak or reused passwords, sites without https, and cards or documents that expire."
+                                   TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource ModernTextSecondaryBrush}" Margin="0,0,0,8"/>
+                        <CheckBox x:Name="WatchtowerEnabledCheck" Content="Check every week and notify me" Margin="0,2" Click="WatchtowerSetting_Click"/>
+                        <CheckBox x:Name="WatchtowerBreachCheck" Content="Include the data-breach check (only 5 characters of each password's hash are sent to Have I Been Pwned)"
+                                  Margin="0,2" Click="WatchtowerSetting_Click"/>
+                        <TextBlock x:Name="WatchtowerStatusText" FontSize="12" Foreground="{DynamicResource ModernTextSecondaryBrush}" Margin="0,6,0,0"/>
+                    </StackPanel>
+                    <Button Grid.Column="1" x:Name="WatchtowerRunButton" Content="Check now" VerticalAlignment="Top" Margin="12,0,0,0"
+                            Padding="14,6" Click="WatchtowerRunButton_Click"/>
+                </Grid>
+            </Border>
+
             <!-- Coming up: cards / passports / licences that expired or expire within 90 days -->
             <Border x:Name="ExpiryBorder" Style="{StaticResource ModernCardStyle}" Padding="16" Margin="0,12,0,0" Visibility="Collapsed">
                 <StackPanel>

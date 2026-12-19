@@ -583,6 +583,7 @@ Start here, then dive into a topic:
 | [`docs/ENCRYPTION_AT_REST.md`](docs/ENCRYPTION_AT_REST.md) | Which fields are encrypted, how, migration of older vaults, key rotation |
 | [`INSTALLATION.md`](VaultGuard.BrowserExtension/INSTALLATION.md) · [`docs/BROWSER_LINK.md`](docs/BROWSER_LINK.md) · [`TESTING_LOCALLY.md`](VaultGuard.BrowserExtension/TESTING_LOCALLY.md) | Installing the browser extension; how it pairs with the WPF/MAUI app; developing it |
 | [`docs/PASSKEYS.md`](docs/PASSKEYS.md) | Website passkeys (extension) and device passkeys (sign-in), RP setup, mobile association files |
+| [`docs/WATCHTOWER.md`](docs/WATCHTOWER.md) | Security Center checks and weekly Watchtower alerts |
 | [`docs/ATTACHMENTS.md`](docs/ATTACHMENTS.md) | Encrypted file attachments on vault items (Windows, Web, phone) |
 | [`docs/DATABASE.md`](docs/DATABASE.md) | Providers, EF Identity setup, MySQL, migrations |
 | [`docs/UI_AND_UX.md`](docs/UI_AND_UX.md) | Design system, theming, validation UX, accessibility, navigation |

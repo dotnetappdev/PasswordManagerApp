@@ -1,0 +1,120 @@
+@* Watchtower alerts (web and phone/desktop app). On a dashboard (Background="true") it renders nothing and runs the
+   weekly check when it's due, showing a notice only for new problems. In Security Center it shows the settings,
+   the last check and "Check now". See WatchtowerAlerts. *@
+@using Microsoft.Extensions.DependencyInjection
+@using VaultGuard.Services.Services
+@using VaultGuard.Components.Shared.Services
+@inject IServiceProvider Services
+@inject IAuthService AuthService
+@inject ISecurityAuditService AuditService
+@inject IBreachCheckService BreachService
+@inject IPasswordRevealService RevealService
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+@inject NavigationManager Navigation
+
+@if (!Background && _state != null)
+{
+    <MudPaper Class="pa-4 rounded-lg mb-4" Elevation="1" data-testid="watchtower-alerts">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-1">
+            <MudIcon Icon="@Icons.Material.Filled.NotificationsActive" Color="Color.Primary" />
+            <MudText Typo="Typo.h6" Style="font-weight:600">Watchtower alerts</MudText>
+            <MudSpacer />
+            <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" Disabled="_running" OnClick="CheckNowAsync">
+                @(_running ? "Checking…" : "Check now")
+            </MudButton>
+        </MudStack>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">
+            Once a week Vault Guard re-checks your vault and tells you only about new problems: passwords found in data
+            breaches, new weak or reused passwords, sites without https, and cards or documents that expire.
+        </MudText>
+        <MudSwitch T="bool" Value="_state.Enabled" ValueChanged="@(v => Update(s => s.Enabled = v))" Color="Color.Primary"
+                   Label="Check every week and notify me" />
+        <MudSwitch T="bool" Value="_state.CheckBreaches" ValueChanged="@(v => Update(s => s.CheckBreaches = v))" Color="Color.Primary"
+                   Disabled="!_state.Enabled"
+                   Label="Include the data-breach check (only 5 characters of each password's hash go to Have I Been Pwned)" />
+        <MudText Typo="Typo.caption" Class="mud-text-secondary" data-testid="watchtower-status">@StatusText</MudText>
+    </MudPaper>
+}
+
+@code {
+    /// <summary>True on dashboards: no UI, just run the check when it's due.</summary>
+    [Parameter] public bool Background { get; set; }
+
+    private static readonly IWatchtowerStateStore Store = new FileWatchtowerStateStore();
+    private WatchtowerState? _state;
+    private bool _running;
+    private string? UserId => AuthService.CurrentUser?.Id;
+
+    private string StatusText => _state?.LastRunUtc is { } last
+        ? $"Last checked {last.ToLocalTime():d MMM yyyy, HH:mm}: {_state.LastIssueCount} issue(s), {_state.LastNewCount} new."
+        : _state?.Enabled == true ? "Not checked yet." : "Weekly checks are off.";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        // After a full page load the signed-in user is restored a moment after the first render.
+        for (var i = 0; i < 20 && UserId == null; i++) await Task.Delay(250);
+        if (UserId is not { } userId) return;
+        _state = Store.Load(userId);
+        if (!Background) { StateHasChanged(); return; }
+        if (!WatchtowerAlerts.IsDue(_state, DateTime.UtcNow)) return;
+        await Task.Delay(3000); // after the dashboard has loaded
+        var run = await RunAsync(userId);
+        if (run?.Summary is { } text)
+            Snackbar.Add(text.StartsWith("Watchtower") ? text : $"Watchtower: {text}", Severity.Warning, o =>
+            {
+                o.VisibleStateDuration = 12000;
+                o.Action = "Review";
+                o.OnClick = _ => { Navigation.NavigateTo("/security"); return Task.CompletedTask; };
+            });
+    }
+
+    private void Update(Action<WatchtowerState> change)
+    {
+        if (UserId is not { } userId || _state == null) return;
+        change(_state);
+        Store.Save(userId, _state);
+    }
+
+    private async Task CheckNowAsync()
+    {
+        if (UserId is not { } userId) return;
+        _running = true;
+        try
+        {
+            var run = await RunAsync(userId);
+            if (run == null) Snackbar.Add("Watchtower couldn't run: unlock your vault and try again.", Severity.Warning);
+            else if (run.Summary is { } text) Snackbar.Add(text, Severity.Warning);
+            else Snackbar.Add(run.Issues.Count == 0 ? "All clear." : $"Nothing new ({run.Issues.Count} known issue(s) below).", Severity.Success);
+            if (run?.BreachCheckFailed == true) Snackbar.Add("The breach check couldn't reach Have I Been Pwned; it will try again next time.", Severity.Info);
+        }
+        finally { _running = false; }
+    }
+
+    /// <summary>Reads the vault through its own database context (no clash with the page), decrypts and checks it.</summary>
+    private async Task<WatchtowerRun?> RunAsync(string userId)
+    {
+        try
+        {
+            var state = Store.Load(userId);
+            using var scope = Services.CreateScope();
+            var items = (await new VaultGuard.Services.PasswordItemService(
+                scope.ServiceProvider.GetRequiredService<VaultGuard.DAL.VaultGuardDbContext>(),
+                Services.GetService<VaultGuard.Services.Security.ICurrentVaultUser>()).GetAllAsync()).ToList();
+            var readable = new List<PasswordItem>();
+            foreach (var item in items)
+                if (await LoginPasswordCrypto.DecryptIntoAsync(item, RevealService, JS)) readable.Add(item);
+            if (readable.Count == 0) return null; // empty or locked: don't count it as this week's check
+            var run = await new WatchtowerAlerts(AuditService, BreachService).RunAsync(readable, state, DateTime.UtcNow);
+            Store.Save(userId, state);
+            _state = state;
+            return run;
+        }
+        catch (Exception ex)
+        {
+            VaultGuard.Services.Logging.AppLogger.Warning("Watchtower check failed", ex);
+            return null;
+        }
+    }
+}

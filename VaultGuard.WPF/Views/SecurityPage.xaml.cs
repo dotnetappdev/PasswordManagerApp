@@ -64,10 +64,56 @@ public sealed partial class SecurityPage : Page
             _auditService = sp.GetService<ISecurityAuditService>();
             _breachService = sp.GetService<IBreachCheckService>();
         }
+        RenderWatchtower();
         await LoadAsync();
     }
 
     private async void RescanButton_Click(object sender, RoutedEventArgs e) => await LoadAsync();
+
+    // ── Watchtower alerts ──
+    private string? CurrentUserId => _serviceProvider?.GetService<IAuthService>()?.CurrentUser?.Id;
+
+    private void RenderWatchtower()
+    {
+        if (CurrentUserId is not { } userId) { WatchtowerBorder.Visibility = Visibility.Collapsed; return; }
+        var s = VaultGuard.WPF.Services.WpfWatchtower.Store.Load(userId);
+        WatchtowerEnabledCheck.IsChecked = s.Enabled;
+        WatchtowerBreachCheck.IsChecked = s.CheckBreaches;
+        WatchtowerBreachCheck.IsEnabled = s.Enabled;
+        WatchtowerStatusText.Text = s.LastRunUtc is { } last
+            ? $"Last checked {last.ToLocalTime():d MMM yyyy, HH:mm}: {s.LastIssueCount} issue(s), {s.LastNewCount} new." +
+              (s.Enabled ? $" Next check after {last.AddDays(VaultGuard.Services.Services.WatchtowerAlerts.IntervalDays).ToLocalTime():d MMM}." : "")
+            : s.Enabled ? "Not checked yet: the first check runs shortly after you unlock." : "Weekly checks are off.";
+    }
+
+    private void WatchtowerSetting_Click(object sender, RoutedEventArgs e)
+    {
+        if (CurrentUserId is not { } userId) return;
+        var s = VaultGuard.WPF.Services.WpfWatchtower.Store.Load(userId);
+        s.Enabled = WatchtowerEnabledCheck.IsChecked == true;
+        s.CheckBreaches = WatchtowerBreachCheck.IsChecked == true;
+        VaultGuard.WPF.Services.WpfWatchtower.Store.Save(userId, s);
+        RenderWatchtower();
+    }
+
+    private async void WatchtowerRunButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_serviceProvider == null || CurrentUserId is not { } userId) return;
+        WatchtowerRunButton.IsEnabled = false;
+        WatchtowerRunButton.Content = "Checking…";
+        try
+        {
+            var run = await VaultGuard.WPF.Services.WpfWatchtower.RunAsync(_serviceProvider, userId, force: true);
+            VaultGuard.WPF.Services.WpfWatchtower.Notify(run, manual: true);
+            if (run == null) VaultGuard.WPF.Services.ToastService.Instance.Show("Watchtower couldn't run: unlock your vault and try again.", VaultGuard.WPF.Services.ToastType.Warning);
+        }
+        finally
+        {
+            WatchtowerRunButton.IsEnabled = true;
+            WatchtowerRunButton.Content = "Check now";
+            RenderWatchtower();
+        }
+    }
 
     /// <summary>Opens a fix-it link (the site's change-password page or its 2FA / passkey instructions) in the browser.</summary>
     private void EntryLink_Click(object sender, RoutedEventArgs e)

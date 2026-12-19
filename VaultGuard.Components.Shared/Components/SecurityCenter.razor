@@ -29,6 +29,8 @@
                OnClick="@LoadAsync" Disabled="@_loading">Re-scan</MudButton>
 </MudStack>
 
+<WatchtowerAlertsPanel />
+
 @if (_loading)
 {
     <div class="d-flex justify-center pa-10"><MudProgressCircular Indeterminate="true" /></div>

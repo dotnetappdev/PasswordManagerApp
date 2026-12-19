@@ -420,6 +420,12 @@ public partial class App : Application
 
         _trayIcon.ContextMenuStrip = menu;
         _trayIcon.DoubleClick += (_, _) => ShowMainWindow();
+        // Watchtower alerts also reach you as a Windows notification when the window is hidden or in the background.
+        VaultGuard.WPF.Services.WpfWatchtower.TrayNotify = (title, text) =>
+        {
+            if (m_window is { IsVisible: true, IsActive: true }) return;
+            _trayIcon?.ShowBalloonTip(8000, title, text, System.Windows.Forms.ToolTipIcon.Warning);
+        };
 
         _trayIcon.ShowBalloonTip(
             timeout: 2000,
