@@ -129,6 +129,25 @@
                     </MudSelect>
                     <MudText Typo="Typo.caption" Class="mud-text-secondary mt-1">@VaultGuard.Services.Security.VaultSecuritySettings.ResolveClipboard(clipboardClearSeconds, lockPolicy).Explanation</MudText>
                 </MudItem>
+                @if (ServiceProvider.GetService(typeof(VaultGuard.Services.Security.TwoFactorTrust)) != null)
+                {
+                    @* Phone/desktop app only: the web app always asks for the code. *@
+                    <MudItem xs="12" md="6">
+                        <MudSelect T="int" Value="twoFactorRememberMinutes" ValueChanged="SetTwoFactorRemember" Label="Ask for the authenticator code"
+                                   HelperText="With two-step sign-in on: how often unlocking asks for the code"
+                                   Variant="Variant.Outlined" data-testid="twofactor-remember">
+                            @foreach (var m in VaultGuard.Services.Security.TwoFactorRemember.ChoicesFor(lockPolicy))
+                            {
+                                <MudSelectItem T="int" Value="@m">@VaultGuard.Services.Security.TwoFactorRemember.Describe(m, windows: false)</MudSelectItem>
+                            }
+                        </MudSelect>
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary mt-1">
+                            @(twoFactorRememberMinutes == VaultGuard.Services.Security.TwoFactorRemember.EveryTime
+                                ? "The code is asked for every time you unlock."
+                                : "After you enter the code, unlocking needs only your master password or biometrics until then.")
+                        </MudText>
+                    </MudItem>
+                }
                 @if (OperatingSystem.IsWindows() || OperatingSystem.IsAndroid() || OperatingSystem.IsIOS())
                 {
                     <MudItem xs="12">
@@ -980,6 +999,15 @@
         AppSettings.Save();
     }
 
+    private int twoFactorRememberMinutes = VaultGuard.Services.Security.TwoFactorRemember.Default;
+
+    private void SetTwoFactorRemember(int minutes)
+    {
+        twoFactorRememberMinutes = minutes;
+        AppSettings.Set(VaultGuard.Services.Security.TwoFactorRemember.SettingKey, minutes);
+        AppSettings.Save();
+    }
+
     private void SetAutoLock(int minutes)
     {
         autoLockMinutes = minutes;
@@ -998,6 +1026,8 @@
     {
         autoLockMinutes = VaultGuard.Services.Security.VaultSecuritySettings.AutoLockMinutes(AppSettings);
         clipboardClearSeconds = VaultGuard.Services.Security.VaultSecuritySettings.ClipboardClearSeconds(AppSettings);
+        twoFactorRememberMinutes = VaultGuard.Services.Security.TwoFactorRemember.Resolve(
+            VaultGuard.Services.Security.TwoFactorRemember.Stored(AppSettings), lockPolicy);
         lockOnDeviceLock = VaultGuard.Services.Security.VaultSecuritySettings.ResolveLockOnSystemLock(
             AppSettings.GetBool(VaultGuard.Services.Security.VaultSecuritySettings.LockOnSystemLockKey, VaultGuard.Services.Security.VaultSecuritySettings.DefaultLockOnSystemLock), lockPolicy);
         selectedTheme = ThemeService.CurrentThemeMode;

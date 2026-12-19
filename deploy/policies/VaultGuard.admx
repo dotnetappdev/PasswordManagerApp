@@ -36,6 +36,15 @@
         <decimal id="ClipboardClearMaxSecondsValue" valueName="ClipboardClearMaxSeconds" minValue="5" maxValue="3600" required="true" />
       </elements>
     </policy>
+    <policy name="TwoFactorRememberMaxMinutes" class="Both" displayName="$(string.TwoFactorRememberMaxMinutes)"
+            explainText="$(string.TwoFactorRememberMaxMinutes_Help)" presentation="$(presentation.TwoFactorRememberMaxMinutes)"
+            key="SOFTWARE\Policies\VaultGuard">
+      <parentCategory ref="VaultGuard" />
+      <supportedOn ref="SUPPORTED_VaultGuard" />
+      <elements>
+        <decimal id="TwoFactorRememberMaxMinutesValue" valueName="TwoFactorRememberMaxMinutes" minValue="0" maxValue="1440" required="true" />
+      </elements>
+    </policy>
     <policy name="LockOnWindowsLock" class="Both" displayName="$(string.LockOnWindowsLock)"
             explainText="$(string.LockOnWindowsLock_Help)" key="SOFTWARE\Policies\VaultGuard" valueName="LockOnWindowsLock">
       <parentCategory ref="VaultGuard" />

@@ -21,6 +21,12 @@ Tip: to make Vault Guard follow the Windows lock, also configure "Interactive lo
 If you enable this policy, users can choose a shorter time but not a longer one or "Never".
 
 If you disable or don't configure this policy, users choose any time.</string>
+      <string id="TwoFactorRememberMaxMinutes">Longest time the authenticator code is remembered</string>
+      <string id="TwoFactorRememberMaxMinutes_Help">Users can choose to be asked for their authenticator code only once every 30 minutes, once an hour or once per Windows sign-in, instead of at every unlock. (The master password or Windows Hello is still needed to unlock.)
+
+If you enable this policy, users can choose a time up to the number of minutes you set, but not "once per Windows sign-in". Set 0 to always ask for the code.
+
+If you disable or don't configure this policy, users choose any option.</string>
       <string id="LockOnWindowsLock">Always lock Vault Guard when Windows locks</string>
       <string id="LockOnWindowsLock_Help">If you enable this policy, Vault Guard always locks when Windows is locked, the PC sleeps or the user switches account, and users can't turn this off.
 
@@ -29,6 +35,9 @@ If you disable or don't configure this policy, users decide (it's on by default)
     <presentationTable>
       <presentation id="AutoLockMaxMinutes">
         <decimalTextBox refId="AutoLockMaxMinutesValue" defaultValue="15" spinStep="5">Minutes:</decimalTextBox>
+      </presentation>
+      <presentation id="TwoFactorRememberMaxMinutes">
+        <decimalTextBox refId="TwoFactorRememberMaxMinutesValue" defaultValue="30" spinStep="15">Minutes (0 = always ask):</decimalTextBox>
       </presentation>
       <presentation id="ClipboardClearMaxSeconds">
         <decimalTextBox refId="ClipboardClearMaxSecondsValue" defaultValue="60" spinStep="10">Seconds:</decimalTextBox>

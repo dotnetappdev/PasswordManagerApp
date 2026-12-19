@@ -72,15 +72,18 @@ public static class WindowsLockPolicy
 /// Settings an administrator enforces for Vault Guard through Group Policy (see docs/POLICIES.md and the ADMX
 /// template in deploy/policies). Machine policy (HKLM) wins over user policy (HKCU):
 /// SOFTWARE\Policies\VaultGuard — AutoLockMaxMinutes, ClipboardClearMaxSeconds (DWORD, 1+ = the longest
-/// allowed; "never" is then not allowed) and LockOnWindowsLock (DWORD 1 = always lock when Windows locks).
+/// allowed; "never" is then not allowed), LockOnWindowsLock (DWORD 1 = always lock when Windows locks) and
+/// TwoFactorRememberMaxMinutes (DWORD; 0 = always ask for the authenticator code, N = remember it at most N minutes).
 /// </summary>
-public sealed record VaultGuardPolicy(int? AutoLockMaxMinutes, int? ClipboardClearMaxSeconds, bool ForceLockOnWindowsLock)
+public sealed record VaultGuardPolicy(int? AutoLockMaxMinutes, int? ClipboardClearMaxSeconds, bool ForceLockOnWindowsLock,
+                                      int? TwoFactorRememberMaxMinutes = null)
 {
     public static readonly VaultGuardPolicy None = new(null, null, false);
 
     public const string RegistryPath = @"SOFTWARE\Policies\VaultGuard";
 
-    public bool IsEmpty => AutoLockMaxMinutes == null && ClipboardClearMaxSeconds == null && !ForceLockOnWindowsLock;
+    public bool IsEmpty => AutoLockMaxMinutes == null && ClipboardClearMaxSeconds == null && !ForceLockOnWindowsLock
+                           && TwoFactorRememberMaxMinutes == null;
 
     public static VaultGuardPolicy Read()
     {
@@ -95,7 +98,9 @@ public sealed record VaultGuardPolicy(int? AutoLockMaxMinutes, int? ClipboardCle
                 return v is int i && i > 0 ? Math.Min(i, max) : null;
             }
             var force = (hklm?.GetValue("LockOnWindowsLock") ?? hkcu?.GetValue("LockOnWindowsLock")) is int f && f != 0;
-            return new VaultGuardPolicy(Dword("AutoLockMaxMinutes", 24 * 60), Dword("ClipboardClearMaxSeconds", 3600), force);
+            int? remember = (hklm?.GetValue("TwoFactorRememberMaxMinutes") ?? hkcu?.GetValue("TwoFactorRememberMaxMinutes")) is int r && r >= 0
+                ? Math.Min(r, 24 * 60) : null;
+            return new VaultGuardPolicy(Dword("AutoLockMaxMinutes", 24 * 60), Dword("ClipboardClearMaxSeconds", 3600), force, remember);
         }
         catch (Exception ex)
         {

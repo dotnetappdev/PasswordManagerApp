@@ -9,6 +9,7 @@
 @inject IDialogService DialogService
 @inject IMasterKeyCacheService MasterKeyCache
 @inject ITwoFactorService TwoFactorService
+@inject IServiceProvider Services
 @using VaultGuard.Components.Shared.Services
 
 <MudContainer MaxWidth="MaxWidth.Large" Class="pa-0" Style="height: 100vh; display: flex;">
@@ -343,7 +344,8 @@
         try
         {
             twoFaEnabled = await UserProfileService.IsTwoFactorEnabledAsync(profile.Id);
-            codeOnlyMode = twoFaEnabled && await MasterKeyCache.HasCachedAsync(profile.Id);
+            // Within the remembered window (phone/desktop app only) the code is skipped: ask for the password instead.
+            codeOnlyMode = twoFaEnabled && !CodeRecentlyAccepted(profile.Id) && await MasterKeyCache.HasCachedAsync(profile.Id);
         }
         catch
         {
@@ -351,6 +353,10 @@
             codeOnlyMode = false;
         }
     }
+
+    private VaultGuard.Services.Security.TwoFactorTrust? TwoFactorTrust =>
+        Services.GetService(typeof(VaultGuard.Services.Security.TwoFactorTrust)) as VaultGuard.Services.Security.TwoFactorTrust;
+    private bool CodeRecentlyAccepted(string userId) => TwoFactorTrust?.IsTrusted(userId) == true;
 
     private void UseMasterPasswordInstead()
     {
@@ -385,6 +391,7 @@
                 errorMessage = useRecoveryCode ? "That recovery code didn't match." : "That code didn't match. Try again.";
                 return;
             }
+            TwoFactorTrust?.Remember(selectedProfile.Id);
 
             var cachedPassword = await MasterKeyCache.GetCachedAsync(selectedProfile.Id);
             if (string.IsNullOrEmpty(cachedPassword))
@@ -460,7 +467,7 @@
             {
                 // When the account has 2FA configured, require the authenticator (or recovery) code
                 // as a second factor before completing sign-in.
-                if (await UserProfileService.IsTwoFactorEnabledAsync(selectedProfile.Id))
+                if (await UserProfileService.IsTwoFactorEnabledAsync(selectedProfile.Id) && !CodeRecentlyAccepted(selectedProfile.Id))
                 {
                     var verified = await TwoFactorGate.PromptAndVerifyAsync(
                         DialogService, selectedProfile.Id,
@@ -473,6 +480,7 @@
                         errorMessage = "Two-factor verification is required to sign in.";
                         return;
                     }
+                    TwoFactorTrust?.Remember(selectedProfile.Id);
 
                     // Remember this device so future sign-ins for this 2FA account can use the
                     // authenticator code alone (the master password is stored encrypted at rest).

@@ -574,6 +574,25 @@ public class SettingsViewModel : BaseViewModel
     public List<Choice> TimeoutOptions => VaultGuard.Services.Security.VaultSecuritySettings.AutoLockChoicesFor(windows: true, Policy)
         .Select(m => new Choice(m, VaultGuard.Services.Security.VaultSecuritySettings.DescribeAutoLock(m))).ToList();
 
+    public List<Choice> TwoFactorRememberOptions => VaultGuard.Services.Security.TwoFactorRemember.ChoicesFor(Policy)
+        .Select(m => new Choice(m, VaultGuard.Services.Security.TwoFactorRemember.Describe(m))).ToList();
+
+    private int _twoFactorRememberMinutes = VaultGuard.Services.Security.TwoFactorRemember.Default;
+
+    /// <summary>Ask for the authenticator code every unlock (0), once per N minutes, or once per Windows sign-in (-1).</summary>
+    public int TwoFactorRememberMinutes
+    {
+        get => _twoFactorRememberMinutes;
+        set { if (SetProperty(ref _twoFactorRememberMinutes, value)) OnPropertyChanged(nameof(TwoFactorRememberExplanation)); }
+    }
+
+    public string TwoFactorRememberExplanation =>
+        Policy.TwoFactorRememberMaxMinutes is { } max && VaultGuard.Services.Security.TwoFactorRemember.Resolve(VaultGuard.Services.Security.TwoFactorRemember.UntilSignOut, Policy) == max
+            ? (max == 0 ? "Your organization requires the code at every unlock." : $"Your organization allows remembering the code for at most {max} minutes.")
+            : TwoFactorRememberMinutes == VaultGuard.Services.Security.TwoFactorRemember.EveryTime
+                ? "If two-step sign-in is on, the code is asked for every time you unlock."
+                : "After you enter the code, unlocking needs only your master password or Windows Hello until then.";
+
     public List<Choice> ClipboardOptions => VaultGuard.Services.Security.VaultSecuritySettings.ClipboardChoicesFor(Policy)
         .Select(s => new Choice(s, VaultGuard.Services.Security.VaultSecuritySettings.DescribeClipboard(s))).ToList();
 
@@ -594,6 +613,7 @@ public class SettingsViewModel : BaseViewModel
                 localSettings.TryGetValue(VaultGuard.Services.Security.VaultSecuritySettings.LockOnSystemLockKey, out var lsl) && bool.TryParse(lsl, out var lb)
                     ? lb : VaultGuard.Services.Security.VaultSecuritySettings.DefaultLockOnSystemLock, Policy);
             QuickAccessHotkey = VaultGuard.WPF.Services.QuickAccess.Current;
+            TwoFactorRememberMinutes = VaultGuard.WPF.Services.WpfSecuritySettings.TwoFactorRememberMinutes; // capped by policy
             // A choice the policy no longer allows (e.g. "Never") shows as the policy's maximum.
             if (!TimeoutOptions.Any(o => o.Value == SessionTimeoutMinutes) && Policy.AutoLockMaxMinutes is { } maxLock) SessionTimeoutMinutes = maxLock;
             if (!ClipboardOptions.Any(o => o.Value == ClipboardClearSeconds) && Policy.ClipboardClearMaxSeconds is { } maxClip) ClipboardClearSeconds = maxClip;
@@ -748,6 +768,7 @@ public class SettingsViewModel : BaseViewModel
             localSettings[VaultGuard.Services.Security.VaultSecuritySettings.ClipboardClearSecondsKey] = ClipboardClearSeconds.ToString();
             localSettings[VaultGuard.Services.Security.VaultSecuritySettings.LockOnSystemLockKey] = LockOnSystemLock.ToString();
             localSettings[VaultGuard.WPF.Services.QuickAccess.SettingKey] = QuickAccessHotkey;
+            localSettings[VaultGuard.Services.Security.TwoFactorRemember.SettingKey] = TwoFactorRememberMinutes.ToString();
             localSettings["AuthMode"] = AuthenticationMode;
             localSettings["ApiBaseUrl"] = ApiBaseUrl;
             localSettings["ApiKey"] = ApiKey;
