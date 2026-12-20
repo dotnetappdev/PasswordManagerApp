@@ -36,7 +36,12 @@ public sealed class FileShareStore
     public (string? Id, DateTime ExpiresUtc, string? Error) Create(ShareEnvelope env, TimeSpan expiresIn, int? maxViews, string? ownerUserId)
     {
         if (string.IsNullOrEmpty(env.Ciphertext) || string.IsNullOrEmpty(env.Iv)) return (null, default, "Nothing to share.");
-        if (env.Ciphertext.Length > SecureShareCrypto.MaxCiphertextBytes * 4 / 3 + 4) return (null, default, "The share is too large.");
+        // Base64 of the ciphertext (+16-byte tag): an item is small; a file can be as big as an attachment.
+        var max = env.IsFile ? (SecureShareCrypto.MaxFileBytes + 16) * 4 / 3 + 4 : SecureShareCrypto.MaxCiphertextBytes * 4 / 3 + 4;
+        if (env.Ciphertext.Length > max) return (null, default, "The share is too large.");
+        if (env.IsFile && (string.IsNullOrEmpty(env.Meta) || string.IsNullOrEmpty(env.MetaIv) || env.Meta.Length > 8 * 1024))
+            return (null, default, "The file's details are missing.");
+        if (env.Kind != null && !env.IsFile) return (null, default, "Unknown kind of share.");
         if (expiresIn <= TimeSpan.Zero) expiresIn = TimeSpan.FromDays(1);
         if (expiresIn > MaxLifetime) expiresIn = MaxLifetime;
         if (maxViews is < 1) maxViews = 1;

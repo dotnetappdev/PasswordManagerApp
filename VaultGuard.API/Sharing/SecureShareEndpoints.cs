@@ -25,7 +25,9 @@ public static class SecureShareEndpoints
                 if (string.IsNullOrEmpty(userId)) return Results.Unauthorized();
                 var (id, expires, error) = store.Create(req.Envelope, TimeSpan.FromMinutes(Math.Max(1, req.ExpiresInMinutes)), req.MaxViews, userId);
                 return id == null ? Results.BadRequest(new { error }) : Results.Ok(new ShareCreateResponse { Id = id, ExpiresUtc = expires });
-            });
+            })
+            // A file sent securely can be as big as an attachment (25 MB, about 34 MB as base64 JSON).
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(48L * 1024 * 1024));
 
             app.MapDelete("/api/shares/{id}", (HttpContext ctx, string id) =>
             {
@@ -82,7 +84,7 @@ input{font:inherit;width:100%;padding:10px;border-radius:10px;border:1px solid v
 .msg{color:var(--muted);font-size:13px;margin-top:14px}.err{color:#DC2626}
 </style></head><body><main class="card" id="app">
 <div class="brand"><span class="logo">🔒</span>Vault Guard</div>
-<h1>Someone shared an item with you</h1>
+<h1>Someone shared something with you</h1>
 <p class="sub">It's encrypted. Only this link can open it, and it may only open a limited number of times.</p>
 <button id="show" type="button">Show it</button>
 <p class="msg" id="msg"></p>
@@ -111,8 +113,40 @@ input{font:inherit;width:100%;padding:10px;border-radius:10px;border:1px solid v
 
   async function open(passphrase) {
     const key = await deriveKey(passphrase);
+    if (envelope.kind === 'file') {
+      const meta = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(envelope.metaIv) }, key, unb64(envelope.meta));
+      renderFile(JSON.parse(new TextDecoder().decode(meta)), key);
+      return;
+    }
     const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(envelope.iv) }, key, unb64(envelope.ct));
     render(JSON.parse(new TextDecoder().decode(plain)));
+  }
+
+  const leftText = () => viewsLeft === null ? 'It can be opened again until it expires.' : viewsLeft > 0 ? `It can be opened ${viewsLeft} more time${viewsLeft === 1 ? '' : 's'}.` : 'This link has now been used up: save the file now.';
+  const sizeText = (n) => n < 1024 ? `${n} bytes` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+
+  // A file: decrypted when they choose Download (the encrypted file is already here, so it doesn't use another view).
+  function renderFile(f, key) {
+    $('app').innerHTML = `<div class="brand"><span class="logo">🔒</span>Vault Guard</div><h1></h1><p class="sub">${leftText()}</p>` +
+      `<div class="field"><div class="label">File</div><div class="row"><span class="val" id="fname"></span><span class="sub" style="margin:0">${sizeText(f.size || 0)}</span></div></div>` +
+      (f.notes ? `<div class="field"><div class="label">Notes</div><div class="row"><span class="val notes" id="fnotes"></span></div></div>` : '') +
+      `<button id="download" type="button">Download</button><p class="msg" id="msg">Decrypted in your browser. Vault Guard's server never saw it.</p>`;
+    $('app').querySelector('h1').textContent = f.title || 'Shared file';
+    $('fname').textContent = f.name || 'file';
+    if (f.notes) $('fnotes').textContent = f.notes;
+    let url = null;
+    $('download').addEventListener('click', async () => {
+      try {
+        if (!url) {
+          const data = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(envelope.iv) }, key, unb64(envelope.ct));
+          url = URL.createObjectURL(new Blob([data], { type: 'application/octet-stream' }));
+        }
+        const a = document.createElement('a');
+        a.href = url; a.download = (f.name || 'file').replace(/[\\/:*?"<>|]/g, '_'); a.rel = 'noopener';
+        document.body.appendChild(a); a.click(); a.remove();
+        msg('Downloaded. Keep this page open to download it again.');
+      } catch { msg("The file couldn't be decrypted.", true); }
+    });
   }
 
   function field(label, value, secret) {

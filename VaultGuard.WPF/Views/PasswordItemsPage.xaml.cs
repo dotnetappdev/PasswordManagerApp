@@ -977,6 +977,7 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
         var buttons = new StackPanel { Orientation = Orientation.Horizontal };
         buttons.Children.Add(IconButton("\uE8E5", "Open", accent, () => VaultGuard.WPF.Helpers.AttachmentFiles.OpenAsync(Attachments!, file)));
         buttons.Children.Add(IconButton("\uE74E", "Save a copy", accent, () => SaveAttachmentAsync(file)));
+        buttons.Children.Add(IconButton("\uE724", "Send securely (a link that expires)", accent, () => SendAttachmentAsync(file)));
         buttons.Children.Add(IconButton("\uE74D", "Delete", System.Windows.Media.Brushes.IndianRed, () => DeleteAttachmentAsync(file)));
 
         Grid.SetColumn(icon, 0); Grid.SetColumn(text, 1); Grid.SetColumn(buttons, 2);
@@ -1113,6 +1114,30 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
             if (d is T t) return t;
         return null;
     }
+
+    /// <summary>Secure send: an encrypted link to the file that expires, made on the Vault Guard server (Settings → Sync).</summary>
+    private Task SendAttachmentAsync(AttachmentInfo file)
+    {
+        var settings = _serviceProvider?.GetService<IAppSettingsService>();
+        var window = new VaultGuard.WPF.Dialogs.ShareItemWindow(
+            new VaultGuard.Services.Sharing.ShareFile(file.FileName, file.FileName, file.ContentType, file.Size, null),
+            async (f, o) =>
+            {
+                var (_, data) = await Attachments!.OpenAsync(file.Id);
+                try
+                {
+                    return await VaultGuard.Services.Sharing.SecureShareClient.CreateFileAsync(
+                        SendFileHttp, settings?.Get("ApiBaseUrl") ?? "", settings?.Get("ApiKey"), f, data, o);
+                }
+                finally { Array.Clear(data); }
+            })
+        { Owner = Window.GetWindow(this) };
+        window.ShowDialog();
+        return Task.CompletedTask;
+    }
+
+    // Uploading a file (up to 25 MB) can take a while on a slow connection.
+    private static readonly System.Net.Http.HttpClient SendFileHttp = new() { Timeout = TimeSpan.FromMinutes(5) };
 
     private async Task SaveAttachmentAsync(AttachmentInfo file)
     {

@@ -11,6 +11,9 @@ public interface ISecureShareService
 {
     Task<SecureShareClient.Result> CreateAsync(ShareContent content, ShareOptions options);
 
+    /// <summary>Sends a file (a decrypted attachment) securely: an encrypted link that expires.</summary>
+    Task<SecureShareClient.Result> CreateFileAsync(ShareFile file, byte[] data, ShareOptions options);
+
     /// <summary>What to share from a decrypted item.</summary>
     static ShareContent ContentOf(PasswordItem item) => ShareContentFactory.From(item);
 }
@@ -29,4 +32,7 @@ public sealed class ApiSecureShareService : ISecureShareService
 
     public Task<SecureShareClient.Result> CreateAsync(ShareContent content, ShareOptions options)
         => SecureShareClient.CreateAsync(_http, _settings.Get("ApiBaseUrl"), _settings.Get("ApiKey"), content, options);
+
+    public Task<SecureShareClient.Result> CreateFileAsync(ShareFile file, byte[] data, ShareOptions options)
+        => SecureShareClient.CreateFileAsync(_http, _settings.Get("ApiBaseUrl"), _settings.Get("ApiKey"), file, data, options);
 }

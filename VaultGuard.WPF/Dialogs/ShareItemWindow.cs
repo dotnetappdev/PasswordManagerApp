@@ -8,13 +8,17 @@ namespace VaultGuard.WPF.Dialogs;
 /// <summary>
 /// "Share securely" for the desktop app: choose what to include, when it expires and how many times it can be
 /// opened, then get an encrypted link created on your Vault Guard server (Settings → Sync). The item is encrypted
-/// here; the key is only in the link. Same options as the Web and MAUI dialog.
+/// here; the key is only in the link. Same options as the Web and MAUI dialog. The file constructor sends a file
+/// (an attachment) the same way.
 /// </summary>
 public sealed class ShareItemWindow : Window
 {
     private readonly ShareContent _content;
-    private readonly Func<ShareContent, ShareOptions, Task<SecureShareClient.Result>> _create;
-    private readonly CheckBox _user, _pass, _url, _notes;
+    private readonly Func<ShareContent, ShareOptions, Task<SecureShareClient.Result>>? _create;
+    private readonly ShareFile? _file;
+    private readonly Func<ShareFile, ShareOptions, Task<SecureShareClient.Result>>? _createFile;
+    private readonly TextBox? _message;
+    private readonly CheckBox? _user, _pass, _url, _notes;
     private readonly ComboBox _expiry, _views;
     private readonly PasswordBox _passphrase = new() { Margin = new Thickness(0, 4, 0, 0), Padding = new Thickness(6) };
     private readonly TextBlock _error = new() { Foreground = Brushes.IndianRed, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) };
@@ -36,17 +40,43 @@ public sealed class ShareItemWindow : Window
         _pass = Check("Password", content.Password);
         _url = Check("Website", content.Url);
         _notes = Check("Notes", content.Notes, isChecked: false);
-        _expiry = Combo("Expires after", ("1 hour", 60), ("1 day", 1440), ("7 days", 10080), ("30 days", 43200));
-        _expiry.SelectedIndex = 1;
-        _views = Combo("Can be opened", ("Once", 1), ("3 times", 3), ("10 times", 10), ("Until it expires", 0));
-        _views.SelectedIndex = 0;
+        (_expiry, _views, _createButton) = AddOptions();
+    }
+
+    /// <summary>Send a file securely: <paramref name="createFile"/> decrypts it and makes the link.</summary>
+    public ShareItemWindow(ShareFile file, Func<ShareFile, ShareOptions, Task<SecureShareClient.Result>> createFile)
+    {
+        _content = new ShareContent(file.Title, null, null, null, null);
+        _file = file;
+        _createFile = createFile;
+        Title = $"Send \"{file.FileName}\" securely";
+        Width = 460; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        if (Application.Current.TryFindResource("ModernBackgroundBrush") is Brush bg) Background = bg;
+        if (Application.Current.TryFindResource("ModernTextPrimaryBrush") is Brush fg) Foreground = fg;
+
+        var size = file.Size < 1024 * 1024 ? $"{file.Size / 1024.0:0.#} KB" : $"{file.Size / (1024.0 * 1024):0.#} MB";
+        _body.Children.Add(Text($"Anyone with the link can download this file ({size}), until the link expires or runs out of views. It's encrypted on this computer; the server can't read it.", 0.8));
+        _body.Children.Add(Text("Message (optional) — shown with the file, encrypted too.", 0.8, top: 4));
+        _message = new TextBox { AcceptsReturn = true, MinHeight = 44, TextWrapping = TextWrapping.Wrap, Padding = new Thickness(6), Margin = new Thickness(0, -4, 0, 0) };
+        _body.Children.Add(_message);
+        (_expiry, _views, _createButton) = AddOptions();
+    }
+
+    private (ComboBox Expiry, ComboBox Views, Button Create) AddOptions()
+    {
+        var expiry = Combo("Expires after", ("1 hour", 60), ("1 day", 1440), ("7 days", 10080), ("30 days", 43200));
+        expiry.SelectedIndex = 1;
+        var views = Combo("Can be opened", ("Once", 1), ("3 times", 3), ("10 times", 10), ("Until it expires", 0));
+        views.SelectedIndex = 0;
         _body.Children.Add(Text("Passphrase (optional) — send it separately; the link alone won't open it.", 0.8, top: 12));
         _body.Children.Add(_passphrase);
         _body.Children.Add(_error);
-        _createButton = new Button { Content = "Create link", Padding = new Thickness(16, 6, 16, 6), Margin = new Thickness(0, 14, 0, 0), HorizontalAlignment = HorizontalAlignment.Right, IsDefault = true };
-        _createButton.Click += async (_, _) => await CreateAsync();
-        _body.Children.Add(_createButton);
+        var create = new Button { Content = "Create link", Padding = new Thickness(16, 6, 16, 6), Margin = new Thickness(0, 14, 0, 0), HorizontalAlignment = HorizontalAlignment.Right, IsDefault = true };
+        create.Click += async (_, _) => await CreateAsync();
+        _body.Children.Add(create);
         Content = _body;
+        return (expiry, views, create);
     }
 
     private async Task CreateAsync()
@@ -55,17 +85,27 @@ public sealed class ShareItemWindow : Window
         _error.Text = "";
         try
         {
-            var content = new ShareContent(_content.Title,
-                _user.IsChecked == true ? _content.Username : null, _pass.IsChecked == true ? _content.Password : null,
-                _url.IsChecked == true ? _content.Url : null, _notes.IsChecked == true ? _content.Notes : null);
             var views = (int)((ComboBoxItem)_views.SelectedItem).Tag;
-            var r = await _create(content, new ShareOptions(TimeSpan.FromMinutes((int)((ComboBoxItem)_expiry.SelectedItem).Tag),
-                views == 0 ? null : views, string.IsNullOrWhiteSpace(_passphrase.Password) ? null : _passphrase.Password));
+            var options = new ShareOptions(TimeSpan.FromMinutes((int)((ComboBoxItem)_expiry.SelectedItem).Tag),
+                views == 0 ? null : views, string.IsNullOrWhiteSpace(_passphrase.Password) ? null : _passphrase.Password);
+            SecureShareClient.Result r;
+            if (_file != null)
+            {
+                _createButton.Content = "Encrypting and uploading…";
+                r = await _createFile!(_file with { Notes = string.IsNullOrWhiteSpace(_message!.Text) ? null : _message.Text.Trim() }, options);
+            }
+            else
+            {
+                var content = new ShareContent(_content.Title,
+                    _user!.IsChecked == true ? _content.Username : null, _pass!.IsChecked == true ? _content.Password : null,
+                    _url!.IsChecked == true ? _content.Url : null, _notes!.IsChecked == true ? _content.Notes : null);
+                r = await _create!(content, options);
+            }
             if (!r.Success) { _error.Text = r.Error; return; }
             ShowLink(r.Link!, r.ExpiresUtc, views);
         }
         catch (Exception ex) { _error.Text = ex.Message; }
-        finally { _createButton.IsEnabled = true; }
+        finally { _createButton.IsEnabled = true; _createButton.Content = "Create link"; }
     }
 
     private void ShowLink(string link, DateTime? expires, int views)

@@ -1,4 +1,5 @@
-@* "Share securely": an encrypted link that expires after a time and a number of views (Web and MAUI). *@
+@* "Share securely": an encrypted link that expires after a time and a number of views (Web and MAUI). With File set,
+   it sends that file (an attachment) instead of the item's details. *@
 @using MudBlazor
 @using VaultGuard.Services.Sharing
 @using VaultGuard.Components.Shared.Services
@@ -7,11 +8,21 @@
 
 <MudDialog>
     <TitleContent>
-        <MudText Typo="Typo.h6">Share "@Content.Title" securely</MudText>
+        <MudText Typo="Typo.h6">@(File != null ? $"Send \"{File.FileName}\" securely" : $"Share \"{Content.Title}\" securely")</MudText>
     </TitleContent>
     <DialogContent>
         @if (_link == null)
         {
+            @if (File != null)
+            {
+                <MudText Typo="Typo.body2" Class="mb-3 mud-text-secondary">
+                    Anyone with the link can download this file (@SizeText(File.Size)), until the link expires or runs out of
+                    views. It's encrypted on this device; the server can't read it.
+                </MudText>
+                <MudTextField T="string" @bind-Value="_note" Label="Message (optional)" Lines="2" HelperText="Shown with the file, encrypted too." />
+            }
+            else
+            {
             <MudText Typo="Typo.body2" Class="mb-3 mud-text-secondary">
                 Anyone with the link can see what you share here, until it expires or runs out of views. It's encrypted
                 on this device; the server can't read it.
@@ -20,6 +31,7 @@
             <MudCheckBox T="bool" @bind-Value="_includePassword" Label="Password" Disabled="@string.IsNullOrEmpty(Content.Password)" Dense="true" />
             <MudCheckBox T="bool" @bind-Value="_includeUrl" Label="Website" Disabled="@string.IsNullOrEmpty(Content.Url)" Dense="true" />
             <MudCheckBox T="bool" @bind-Value="_includeNotes" Label="Notes" Disabled="@string.IsNullOrEmpty(Content.Notes)" Dense="true" />
+            }
             <div class="d-flex gap-3 mt-3 flex-wrap">
                 <MudSelect T="int" @bind-Value="_expiryMinutes" Label="Expires after" Dense="true" Style="min-width:160px;">
                     <MudSelectItem Value="60">1 hour</MudSelectItem>
@@ -66,9 +78,13 @@
     [CascadingParameter] IMudDialogInstance MudDialog { get; set; } = default!;
     [Parameter] public ShareContent Content { get; set; } = default!;
 
+    /// <summary>Send this file instead of the item's details; <see cref="LoadFile"/> gives its (decrypted) bytes.</summary>
+    [Parameter] public ShareFile? File { get; set; }
+    [Parameter] public Func<Task<byte[]>>? LoadFile { get; set; }
+
     private bool _includeUsername = true, _includePassword = true, _includeUrl = true, _includeNotes;
     private int _expiryMinutes = 1440, _views = 1;
-    private string? _passphrase, _link, _error;
+    private string? _passphrase, _link, _error, _note;
     private DateTime? _expires;
     private bool _busy, _copied;
 
@@ -77,17 +93,30 @@
         _busy = true; _error = null;
         try
         {
-            var content = new ShareContent(Content.Title,
-                _includeUsername ? Content.Username : null, _includePassword ? Content.Password : null,
-                _includeUrl ? Content.Url : null, _includeNotes ? Content.Notes : null);
-            var r = await Shares.CreateAsync(content, new ShareOptions(TimeSpan.FromMinutes(_expiryMinutes), _views == 0 ? null : _views,
-                string.IsNullOrWhiteSpace(_passphrase) ? null : _passphrase));
+            var options = new ShareOptions(TimeSpan.FromMinutes(_expiryMinutes), _views == 0 ? null : _views,
+                string.IsNullOrWhiteSpace(_passphrase) ? null : _passphrase);
+            SecureShareClient.Result r;
+            if (File != null && LoadFile != null)
+            {
+                var data = await LoadFile();
+                try { r = await Shares.CreateFileAsync(File with { Notes = string.IsNullOrWhiteSpace(_note) ? null : _note.Trim() }, data, options); }
+                finally { Array.Clear(data); }
+            }
+            else
+            {
+                var content = new ShareContent(Content.Title,
+                    _includeUsername ? Content.Username : null, _includePassword ? Content.Password : null,
+                    _includeUrl ? Content.Url : null, _includeNotes ? Content.Notes : null);
+                r = await Shares.CreateAsync(content, options);
+            }
             if (r.Success) { _link = r.Link; _expires = r.ExpiresUtc; }
             else _error = r.Error;
         }
         catch (Exception ex) { _error = ex.Message; }
         finally { _busy = false; }
     }
+
+    private static string SizeText(long n) => n < 1024 ? $"{n} bytes" : n < 1024 * 1024 ? $"{n / 1024.0:0.#} KB" : $"{n / (1024.0 * 1024):0.#} MB";
 
     private async Task CopyAsync()
     {

@@ -20,14 +20,22 @@ public sealed class WebSecureShareService : ISecureShareService
     }
 
     public Task<SecureShareClient.Result> CreateAsync(ShareContent content, ShareOptions options)
+        => StoreAsync(() => SecureShareCrypto.Encrypt(content, options.Passphrase), options);
+
+    public Task<SecureShareClient.Result> CreateFileAsync(ShareFile file, byte[] data, ShareOptions options)
+        => data.LongLength > SecureShareCrypto.MaxFileBytes
+            ? Task.FromResult(new SecureShareClient.Result(false, null, null, $"Files can be up to {SecureShareCrypto.MaxFileBytes / (1024 * 1024)} MB."))
+            : StoreAsync(() => SecureShareCrypto.EncryptFile(file, data, options.Passphrase), options);
+
+    private async Task<SecureShareClient.Result> StoreAsync(Func<(ShareEnvelope, string)> encrypt, ShareOptions options)
     {
         var userId = _auth.CurrentUser?.Id;
-        if (string.IsNullOrEmpty(userId)) return Task.FromResult(new SecureShareClient.Result(false, null, null, "Sign in to share."));
+        if (string.IsNullOrEmpty(userId)) return new SecureShareClient.Result(false, null, null, "Sign in to share.");
         // Encrypted here, before it's stored: the store only ever holds ciphertext, and the key goes in the link only.
-        var (env, linkKey) = SecureShareCrypto.Encrypt(content, options.Passphrase);
-        var (id, expires, error) = _store.Create(env, options.ExpiresIn, options.MaxViews, userId);
-        return Task.FromResult(id == null
+        var (env, linkKey) = await Task.Run(encrypt);
+        var (id, expires, error) = await Task.Run(() => _store.Create(env, options.ExpiresIn, options.MaxViews, userId));
+        return id == null
             ? new SecureShareClient.Result(false, null, null, error)
-            : new SecureShareClient.Result(true, $"{_nav.BaseUri.TrimEnd('/')}/s/{id}#{linkKey}", expires, null));
+            : new SecureShareClient.Result(true, $"{_nav.BaseUri.TrimEnd('/')}/s/{id}#{linkKey}", expires, null);
     }
 }

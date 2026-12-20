@@ -15,6 +15,21 @@ phone); the link alone won't open it.
 The Web app keeps shares itself. The desktop and mobile apps create them on your Vault Guard server: set its address
 and an API key in **Settings → Sync**. The server's address must start with `https://`.
 
+## Sending a file
+
+Any attachment (up to 25 MB) can be sent the same way, as an encrypted link that runs out.
+
+- **Web and MAUI:** open the item → **Attachments** → the send icon next to the file.
+- **Windows app (WPF):** open the item → the send icon on the attachment row.
+
+Add a message if you like, pick the expiry, the number of downloads and an optional passphrase, then **Create link**.
+The recipient sees the file name, size and your message, and **Download** decrypts the file in their browser and
+saves it under its original name.
+
+The file and its details (name, type, size, message) are encrypted separately with the same link key, so the server
+stores neither the name nor the contents in readable form. The API accepts uploads up to 48 MB of encrypted text
+(`POST /api/shares`).
+
 ## How it's protected
 
 - **Encrypted before it leaves your device** with a new random 256-bit key (AES-256-GCM, key from HKDF-SHA256).

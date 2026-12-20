@@ -34,6 +34,13 @@
                 <MudIconButton Icon="@(_opener != null ? Icons.Material.Filled.OpenInNew : Icons.Material.Filled.Download)" Size="Size.Small"
                                Color="Color.Primary" OnClick="@(() => OpenAttachmentAsync(f))" aria-label="@($"Open {f.FileName}")" />
             </MudTooltip>
+            @if (_shares != null)
+            {
+                <MudTooltip Text="Send securely (a link that expires)">
+                    <MudIconButton Icon="@Icons.Material.Filled.Send" Size="Size.Small" Color="Color.Primary"
+                                   OnClick="@(() => SendAsync(f))" aria-label="@($"Send {f.FileName} securely")" />
+                </MudTooltip>
+            }
             <MudTooltip Text="Delete">
                 <MudIconButton Icon="@Icons.Material.Filled.DeleteOutline" Size="Size.Small" Color="Color.Error"
                                OnClick="@(() => DeleteAttachmentAsync(f))" aria-label="@($"Delete {f.FileName}")" />
@@ -46,6 +53,8 @@
     private IReadOnlyList<AttachmentInfo> _attachments = Array.Empty<AttachmentInfo>();
     private bool _attachBusy;
     private IAttachmentOpener? _opener => Services.GetService(typeof(IAttachmentOpener)) as IAttachmentOpener;
+    private VaultGuard.Components.Shared.Services.ISecureShareService? _shares =>
+        Services.GetService(typeof(VaultGuard.Components.Shared.Services.ISecureShareService)) as VaultGuard.Components.Shared.Services.ISecureShareService;
     private IJSObjectReference? _attachmentsJs;
 
     /// <summary>The item whose files are shown.</summary>
@@ -131,6 +140,19 @@
         {
             Snackbar.Add($"Couldn't open {file.FileName}: {ex.Message}", Severity.Error);
         }
+    }
+
+    // Secure send: an encrypted link to this file that expires (see ShareItemDialog). Decrypted only when the link is made.
+    private async Task SendAsync(AttachmentInfo file)
+    {
+        var parameters = new DialogParameters<ShareItemDialog>
+        {
+            { d => d.Content, new VaultGuard.Services.Sharing.ShareContent(file.FileName, null, null, null, null) },
+            { d => d.File, new VaultGuard.Services.Sharing.ShareFile(file.FileName, file.FileName, file.ContentType, file.Size, null) },
+            { d => d.LoadFile, async () => (await AttachmentService.OpenAsync(file.Id)).Content }
+        };
+        await DialogService.ShowAsync<ShareItemDialog>("Send securely", parameters,
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
     }
 
     private async Task DeleteAttachmentAsync(AttachmentInfo file)

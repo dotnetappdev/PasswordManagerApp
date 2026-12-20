@@ -93,4 +93,72 @@ public class SecureShareTests
         var insecure = await SecureShareClient.CreateAsync(new HttpClient(server), "http://vault.example.com", "k", Item, new ShareOptions(TimeSpan.FromDays(1), 1, null));
         Assert.That(insecure.Success, Is.False);
     }
+
+    // ---- secure send for files ----
+
+    private static byte[] FileBytes(int size)
+    {
+        var data = new byte[size];
+        new Random(42).NextBytes(data);
+        Encoding.ASCII.GetBytes("SECRET-SCAN-CONTENTS").CopyTo(data, 0);
+        return data;
+    }
+
+    [Test]
+    public void File_RoundTrips_WithItsDetails_AndOnlyCiphertextIsStored()
+    {
+        var data = FileBytes(200_000);
+        var meta = new ShareFile("passport.pdf", "passport.pdf", "application/pdf", 0, "Scan for the visa form");
+        var (env, key) = SecureShareCrypto.EncryptFile(meta, data, "open sesame");
+        Assert.That(env.IsFile, Is.True);
+
+        var store = new FileShareStore(_dir);
+        var (id, _, error) = store.Create(env, TimeSpan.FromHours(1), 1, "alice");
+        Assert.That(error, Is.Null);
+        var onDisk = File.ReadAllText(Directory.GetFiles(_dir).Single());
+        Assert.That(onDisk, Does.Not.Contain("passport").And.Not.Contain("visa").And.Not.Contain("SECRET-SCAN"));
+        Assert.That(onDisk, Does.Not.Contain(Convert.ToBase64String(data, 0, 30)));
+
+        var taken = store.TakeView(id!)!;
+        var (file, back) = SecureShareCrypto.DecryptFile(taken.Envelope, key, "open sesame");
+        Assert.That(back, Is.EqualTo(data));
+        Assert.That(file, Is.EqualTo(meta with { Size = data.Length }));
+        Assert.Throws(Is.InstanceOf<CryptographicException>(), () => SecureShareCrypto.DecryptFile(taken.Envelope, key, "wrong"));
+        Assert.That(store.TakeView(id!), Is.Null, "one view, then gone");
+    }
+
+    [Test]
+    public void File_Store_AllowsAttachmentSize_ButNotMore()
+    {
+        var store = new FileShareStore(_dir);
+        var meta = new ShareFile("big.bin", "big.bin", "application/octet-stream", 0, null);
+
+        // An item share stays small...
+        var (item, _) = SecureShareCrypto.Encrypt(Item, null);
+        item.Ciphertext = new string('A', SecureShareCrypto.MaxCiphertextBytes * 2);
+        Assert.That(store.Create(item, TimeSpan.FromHours(1), 1, "alice").Error, Does.Contain("too large"));
+
+        // ...while a file can be as big as an attachment.
+        var (env, _) = SecureShareCrypto.EncryptFile(meta, FileBytes((int)SecureShareCrypto.MaxFileBytes), null);
+        Assert.That(store.Create(env, TimeSpan.FromHours(1), 1, "alice").Error, Is.Null);
+        env.Ciphertext += new string('A', 1024);
+        Assert.That(store.Create(env, TimeSpan.FromHours(1), 1, "alice").Error, Does.Contain("too large"));
+        Assert.Throws<ArgumentException>(() => SecureShareCrypto.EncryptFile(meta, new byte[SecureShareCrypto.MaxFileBytes + 1], null));
+
+        // A file share must carry its (encrypted) details, and kinds are known ones.
+        var (noMeta, _) = SecureShareCrypto.EncryptFile(meta, FileBytes(100), null);
+        noMeta.Meta = null;
+        Assert.That(store.Create(noMeta, TimeSpan.FromHours(1), 1, "alice").Error, Is.Not.Null);
+        var (odd, _) = SecureShareCrypto.Encrypt(Item, null);
+        odd.Kind = "folder";
+        Assert.That(store.Create(odd, TimeSpan.FromHours(1), 1, "alice").Error, Is.Not.Null);
+    }
+
+    [Test]
+    public void Item_Envelopes_KeepTheirOldShape()
+    {
+        var (env, _) = SecureShareCrypto.Encrypt(Item, null);
+        var json = JsonSerializer.Serialize(env);
+        Assert.That(json, Does.Not.Contain("kind").And.Not.Contain("meta"), "older viewers and servers see what they always did");
+    }
 }
