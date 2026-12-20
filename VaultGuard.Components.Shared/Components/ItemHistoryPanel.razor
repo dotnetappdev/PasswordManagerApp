@@ -1,0 +1,106 @@
+@* An item's earlier versions (web app and phone/desktop app item details): each change keeps the version it
+   replaced, encrypted with the vault key (see ItemHistory). Restoring one keeps the current version too. *@
+@using VaultGuard.Services.Services
+@inject IItemHistoryService History
+@inject ISnackbar Snackbar
+@inject IDialogService DialogService
+
+<div style="margin-top: 20px;" data-testid="item-history">
+    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; cursor: pointer;"
+         @onclick="ToggleAsync" role="button" aria-expanded="@_open">
+        <div style="font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--mud-palette-text-secondary); text-transform: uppercase;">
+            History@(_versions != null ? $" ({_versions.Count})" : "")
+        </div>
+        <MudIcon Icon="@(_open ? Icons.Material.Filled.ExpandLess : Icons.Material.Filled.ExpandMore)" Size="Size.Small" />
+    </div>
+    @if (_open)
+    {
+        @if (_versions == null)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else if (_versions.Count == 0)
+        {
+            <div style="font-size: 13px; color: var(--mud-palette-text-secondary);">No earlier versions yet. Each time you change this item, the previous version is kept here.</div>
+        }
+        else
+        {
+            @foreach (var version in _versions)
+            {
+                var v = version;
+                <div style="display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid var(--mud-palette-divider); border-radius: 6px; margin-bottom: 4px;">
+                    <MudIcon Icon="@Icons.Material.Filled.History" Size="Size.Small" Color="Color.Primary" />
+                    <div style="flex: 1; min-width: 0;">
+                        <div style="font-size: 13px;">@v.CreatedAt.ToLocalTime().ToString("d MMM yyyy, HH:mm") · @v.Title</div>
+                        <div style="font-size: 11px; color: var(--mud-palette-text-secondary);">
+                            @(v.Changes.Count == 0 ? "No visible differences" : "Changed after this: " + string.Join(", ", v.Changes))
+                        </div>
+                    </div>
+                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" Disabled="_busy"
+                               OnClick="@(() => RestoreAsync(v))" aria-label="@($"Restore the version from {v.CreatedAt.ToLocalTime():d MMM yyyy HH:mm}")">
+                        Restore
+                    </MudButton>
+                </div>
+            }
+        }
+    }
+</div>
+
+@code {
+    /// <summary>The item whose history is shown.</summary>
+    [Parameter] public int ItemId { get; set; }
+
+    /// <summary>Called after a version was restored, so the page can show the item again.</summary>
+    [Parameter] public EventCallback OnRestored { get; set; }
+
+    private IReadOnlyList<ItemVersionInfo>? _versions;
+    private bool _open, _busy;
+    private int _shownFor;
+
+    protected override void OnParametersSet()
+    {
+        if (_shownFor == ItemId) return;
+        _shownFor = ItemId;
+        _versions = null;
+        _open = false;
+    }
+
+    private async Task ToggleAsync()
+    {
+        _open = !_open;
+        if (_open && _versions == null) await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var itemId = ItemId;
+        IReadOnlyList<ItemVersionInfo> list = Array.Empty<ItemVersionInfo>();
+        try { list = await History.ListAsync(itemId); }
+        catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Warning("Item history couldn't be loaded", ex); }
+        if (itemId != ItemId) return;
+        _versions = list;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task RestoreAsync(ItemVersionInfo v)
+    {
+        var ok = await DialogService.ShowMessageBox("Restore this version?",
+            $"The item goes back to how it was on {v.CreatedAt.ToLocalTime():d MMM yyyy 'at' HH:mm}. The current version is kept in the history, so you can switch back.",
+            yesText: "Restore", cancelText: "Cancel");
+        if (ok != true) return;
+        _busy = true;
+        try
+        {
+            if (await History.RestoreAsync(ItemId, v.Id))
+            {
+                Snackbar.Add("Earlier version restored.", Severity.Success);
+                _versions = null;
+                await OnRestored.InvokeAsync();
+                if (_open) await LoadAsync();
+            }
+            else Snackbar.Add("That version couldn't be restored.", Severity.Error);
+        }
+        catch (Exception ex) { Snackbar.Add($"Couldn't restore: {ex.Message}", Severity.Error); }
+        finally { _busy = false; }
+    }
+}

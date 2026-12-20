@@ -118,6 +118,7 @@ public static class MauiProgram
 		// Fix for CS0246: Correct the interface name from 'IPasswordItemIterface' to 'IPasswordItemService'  
 		builder.Services.AddScoped<IPasswordItemService, PasswordItemService>();
 		builder.Services.AddScoped<IAttachmentService, VaultGuard.Services.Services.AttachmentService>();
+		builder.Services.AddScoped<VaultGuard.Services.Services.IItemHistoryService, VaultGuard.Services.Services.ItemHistoryService>();
 		// "Ask for the authenticator code" window: remembered in memory, so closing the app always asks again.
 		builder.Services.AddSingleton(sp => new VaultGuard.Services.Security.TwoFactorTrust(
 			new VaultGuard.Services.Security.MemoryTwoFactorTrustStore(),

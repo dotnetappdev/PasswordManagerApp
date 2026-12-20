@@ -16,7 +16,7 @@ namespace VaultGuard.Services.Services;
 public static class SqliteSchemaGuard
 {
     /// <summary>Tables that existing databases may not have yet; created on startup for every provider.</summary>
-    public static readonly string[] AddedTables = { "ItemAttachments" };
+    public static readonly string[] AddedTables = { "ItemAttachments", "ItemVersions" };
 
     /// <summary>
     /// Applies additive schema fixes to bring an existing SQLite vault up to the current model. Safe to

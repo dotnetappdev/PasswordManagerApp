@@ -1,3 +1,4 @@
+using VaultGuard.Services.Services;
 using Microsoft.EntityFrameworkCore;
 using VaultGuard.DAL;
 using VaultGuard.Services.Interfaces;
@@ -128,6 +129,19 @@ public class PasswordItemService : IPasswordItemService
     public async Task<PasswordItem> UpdateAsync(PasswordItem item)
     {
         await EnsureCanWriteAsync(item, isNew: false);
+
+        // First: detaching a stale copy also detaches rows added for it, such as the history version below.
+        DetachStaleCopies(item);
+
+        // Item history: keep the version this save replaces (whole item, encrypted with the vault key). Needs the
+        // unlocked vault; best effort, so it never stops a save.
+        try
+        {
+            if (_currentUser != null && await _currentUser.GetSessionCipherAsync() is { } historyCipher)
+                await ItemHistory.RecordAsync(_context, item, historyCipher);
+        }
+        catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Warning("Item history snapshot skipped", ex); }
+
         await SealSecretsAsync(item);
         item.LastModified = DateTime.UtcNow;
 
@@ -159,6 +173,65 @@ public class PasswordItemService : IPasswordItemService
         _context.PasswordItems.Update(item);
         await _context.SaveChangesAsync();
         return item;
+    }
+
+    /// <summary>
+    /// Pages edit a copy of the item while the original (loaded for the details pane) is still tracked by the same
+    /// context, so attaching the copy failed with "another instance with the same key value is already being
+    /// tracked". Stop tracking any other instance that has the same key as something in the saved item's graph.
+    /// </summary>
+    private void DetachStaleCopies(PasswordItem item)
+    {
+        string? KeyOf(object o)
+        {
+            var key = _context.Model.FindEntityType(o.GetType())?.FindPrimaryKey();
+            if (key == null) return null;
+            var values = key.Properties.Select(p => p.PropertyInfo?.GetValue(o)).ToList();
+            if (values.Any(v => v == null || v.Equals(0))) return null; // new rows have no key yet
+            return o.GetType().FullName + "|" + string.Join("|", values);
+        }
+
+        // The instance saved for each key is the first one reached from the item.
+        var saved = new Dictionary<string, object>();
+        var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        var queue = new Queue<object>();
+        queue.Enqueue(item);
+        while (queue.Count > 0)
+        {
+            var o = queue.Dequeue();
+            if (!seen.Add(o)) continue;
+            var type = _context.Model.FindEntityType(o.GetType());
+            if (type == null) continue;
+            if (KeyOf(o) is { } k && !saved.TryAdd(k, o)) continue; // another copy of something already reached
+            foreach (var nav in type.GetNavigations().Cast<Microsoft.EntityFrameworkCore.Metadata.INavigationBase>()
+                         .Concat(type.GetSkipNavigations()))
+            {
+                var value = nav.PropertyInfo?.GetValue(o);
+                if (nav.IsCollection && value is System.Collections.IEnumerable many)
+                    foreach (var x in many) { if (x != null) queue.Enqueue(x); }
+                else if (value != null) queue.Enqueue(value);
+            }
+        }
+
+        // Without change detection: it would see the back-links fixed below and try to track the item early.
+        var detect = _context.ChangeTracker.AutoDetectChangesEnabled;
+        _context.ChangeTracker.AutoDetectChangesEnabled = false;
+        try
+        {
+            foreach (var entry in _context.ChangeTracker.Entries().ToList())
+                if (entry.State != EntityState.Detached && KeyOf(entry.Entity) is { } k
+                    && saved.TryGetValue(k, out var keep) && !ReferenceEquals(keep, entry.Entity))
+                    entry.State = EntityState.Detached;
+        }
+        finally { _context.ChangeTracker.AutoDetectChangesEnabled = detect; }
+
+        // A part shared with the original (the web dialog reused its LoginItem) still links back to the original.
+        if (item.LoginItem != null) item.LoginItem.PasswordItem = item;
+        if (item.CreditCardItem != null) item.CreditCardItem.PasswordItem = item;
+        if (item.SecureNoteItem != null) item.SecureNoteItem.PasswordItem = item;
+        if (item.WiFiItem != null) item.WiFiItem.PasswordItem = item;
+        if (item.PasskeyItem != null) item.PasskeyItem.PasswordItem = item;
+        foreach (var f in item.CustomFields ?? Enumerable.Empty<CustomField>()) f.PasswordItem = item;
     }
 
     public async Task DeleteAsync(int id)

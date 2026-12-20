@@ -286,7 +286,59 @@ public static class EncryptedVaultBackup
         }
     }
 
-    private static JsonObject ItemToJson(PasswordItem item, string? collection, string? category)
+    // ---------- snapshots (item history) ----------
+
+    /// <summary>The item's values as JSON (same shape as one backup item). The item must be opened (decrypted).</summary>
+    public static JsonObject Snapshot(PasswordItem item) => ItemToJson(item, item.Collection?.Name, item.Category?.Name, history: true);
+
+    /// <summary>Reads a snapshot back into a new, unsaved item.</summary>
+    public static PasswordItem FromSnapshot(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        return ItemFromJson(doc.RootElement).Item;
+    }
+
+    /// <summary>The section names of a snapshot that hold an item part (login, card, note, wifi, passkey).</summary>
+    public static IEnumerable<(string Name, Type Type)> SnapshotParts => Parts.Select(p => (p.Name, p.Type));
+
+    /// <summary>
+    /// Puts an earlier version's values back onto <paramref name="target"/> (an opened, tracked item): every value
+    /// the version had, cleared where it had none, and its custom fields. Kept as they are now: ids, owner,
+    /// collection, category, tags, favourite/archived, dates and usage counts, and app-internal fields.
+    /// Secrets the version had no value for are left alone (they can't be cleared by a save anyway).
+    /// </summary>
+    public static void ApplySnapshot(string json, PasswordItem target, ISet<string> keep, Func<CustomField, bool> isInternal)
+    {
+        var source = FromSnapshot(json);
+        CopyValues(source, target, top: true, keep);
+        foreach (var part in Parts)
+        {
+            var from = part.Get(source);
+            if (from == null) continue;
+            var to = part.Get(target);
+            if (to == null) { to = Activator.CreateInstance(part.Type)!; part.Set(target, to); }
+            CopyValues(from, to, top: false, keep);
+        }
+        foreach (var f in target.CustomFields.Where(f => !isInternal(f)).ToList()) target.CustomFields.Remove(f);
+        foreach (var f in source.CustomFields) target.CustomFields.Add(f);
+    }
+
+    private static void CopyValues(object from, object to, bool top, ISet<string> keep)
+    {
+        foreach (var p in from.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            if (Skip(p, top) || keep.Contains(p.Name)) continue;
+            var value = p.GetValue(from);
+            if (value == null && IsSecret(p)) continue;
+            p.SetValue(to, value);
+        }
+    }
+
+    /// <summary>A plaintext-only (encrypted in the database) property, e.g. LoginItem.Password.</summary>
+    public static bool IsSecret(PropertyInfo p) =>
+        p.DeclaringType != typeof(PasswordItem) && p.GetCustomAttribute<System.ComponentModel.DataAnnotations.Schema.NotMappedAttribute>() != null;
+
+    private static JsonObject ItemToJson(PasswordItem item, string? collection, string? category, bool history = false)
     {
         var o = new JsonObject
         {
@@ -299,12 +351,20 @@ public static class EncryptedVaultBackup
             if (part.Get(item) is { } value) o[part.Name] = Values(value, top: false);
         // Left out: fields still encrypted with this vault's key (not opened, or app data such as the password
         // history, which only this account's key can read).
-        var fields = item.CustomFields.Where(f => !(f.IsEncrypted && string.IsNullOrEmpty(f.Value))
+        // History snapshots list an unopened secret field as "unread" (no value), so an item saved without being
+        // opened isn't mistaken for one whose fields were removed.
+        static bool Unread(CustomField f) => f.IsEncrypted && string.IsNullOrEmpty(f.Value);
+        var fields = item.CustomFields.Where(f => (history || !Unread(f))
             && !string.Equals(f.Name, "vaultguard.password-history", StringComparison.OrdinalIgnoreCase));
-        o["customFields"] = new JsonArray(fields.OrderBy(f => f.DisplayOrder).Select(f => (JsonNode?)new JsonObject
+        o["customFields"] = new JsonArray(fields.OrderBy(f => f.DisplayOrder).Select(f =>
         {
-            ["name"] = f.Name, ["value"] = f.Value, ["type"] = f.Type.ToString(),
-            ["isProtected"] = f.IsProtected, ["isRequired"] = f.IsRequired, ["displayOrder"] = f.DisplayOrder
+            var field = new JsonObject
+            {
+                ["name"] = f.Name, ["value"] = Unread(f) ? null : f.Value, ["type"] = f.Type.ToString(),
+                ["isProtected"] = f.IsProtected, ["isRequired"] = f.IsRequired, ["displayOrder"] = f.DisplayOrder
+            };
+            if (Unread(f)) field["unread"] = true;
+            return (JsonNode?)field;
         }).ToArray());
         return o;
     }
@@ -324,6 +384,7 @@ public static class EncryptedVaultBackup
         {
             foreach (var f in fields.EnumerateArray())
             {
+                if (f.TryGetProperty("unread", out var unread) && unread.ValueKind == JsonValueKind.True) continue;
                 var field = new CustomField
                 {
                     Name = f.GetProperty("name").GetString() ?? "",

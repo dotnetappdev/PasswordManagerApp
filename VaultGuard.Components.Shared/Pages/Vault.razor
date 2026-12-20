@@ -364,6 +364,9 @@
                 @* ── Attachments (encrypted files kept with the item) ── *@
                 <ItemAttachments ItemId="@selectedItem.Id" />
 
+                @* ── History (earlier versions, restorable) ── *@
+                <ItemHistoryPanel ItemId="@selectedItem.Id" OnRestored="ReloadSelectedAsync" />
+
                 @* ── Tags ── *@
                 @if (selectedItem.Tags.Any())
                 {
@@ -678,6 +681,14 @@
             }
             return true;
         }).ToList();
+    }
+
+    /// <summary>After an earlier version was restored: reload the list and show the item again.</summary>
+    private async Task ReloadSelectedAsync()
+    {
+        var id = selectedItem?.Id;
+        await LoadItemsAsync();
+        SelectItem(allItems.FirstOrDefault(i => i.Id == id));
     }
 
     private void SelectItem(PasswordItem? item)

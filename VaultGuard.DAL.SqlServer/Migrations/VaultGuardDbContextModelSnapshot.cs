@@ -1017,6 +1017,36 @@ namespace VaultGuard.DAL.SqlServer.Migrations
                     b.ToTable("ItemAttachments");
                 });
 
+            modelBuilder.Entity("VaultGuard.Models.ItemVersion", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("PasswordItemId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Snapshot")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PasswordItemId");
+
+                    b.ToTable("ItemVersions");
+                });
+
             modelBuilder.Entity("VaultGuard.Models.LoginItem", b =>
                 {
                     b.Property<int>("Id")
@@ -2464,6 +2494,15 @@ namespace VaultGuard.DAL.SqlServer.Migrations
                 });
 
             modelBuilder.Entity("VaultGuard.Models.ItemAttachment", b =>
+                {
+                    b.HasOne("VaultGuard.Models.PasswordItem", null)
+                        .WithMany()
+                        .HasForeignKey("PasswordItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("VaultGuard.Models.ItemVersion", b =>
                 {
                     b.HasOne("VaultGuard.Models.PasswordItem", null)
                         .WithMany()

@@ -204,6 +204,7 @@ public static class ServiceConfiguration
     {
         services.AddScoped<IPasswordItemService, PasswordItemService>();
         services.AddScoped<IAttachmentService, VaultGuard.Services.Services.AttachmentService>();
+        services.AddScoped<VaultGuard.Services.Services.IItemHistoryService, VaultGuard.Services.Services.ItemHistoryService>();
         // Scope every vault query to the owner of the unlocked session (profiles share this database).
         services.AddScoped<VaultGuard.Services.Security.ICurrentVaultUser, VaultGuard.Services.Security.SessionVaultUser>();
         services.AddScoped<ITagService, TagService>();

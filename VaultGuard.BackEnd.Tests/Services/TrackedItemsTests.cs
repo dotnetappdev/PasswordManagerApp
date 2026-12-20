@@ -132,6 +132,10 @@ public class TrackedItemsTests
         var loaded = (await svc.GetAllAsync()).Single(p => p.Id == _itemId);
         var copy = new PasswordItem { Id = loaded.Id, Title = "Edited", Type = loaded.Type, UserId = UserId,
             LoginItem = new LoginItem { UserId = UserId, Username = "edited@example.com" } };
-        Assert.ThrowsAsync<InvalidOperationException>(() => svc.UpdateAsync(copy));
+        // A second login row for the item: refused (unique PasswordItemId), and nothing is written.
+        Assert.CatchAsync<Exception>(() => svc.UpdateAsync(copy));
+        using var check = new VaultGuardDbContext(_options);
+        Assert.That(check.PasswordItems.Single(p => p.Id == _itemId).Title, Is.Not.EqualTo("Edited"));
+        Assert.That(check.LoginItems.Count(l => l.PasswordItemId == _itemId), Is.EqualTo(1));
     }
 }

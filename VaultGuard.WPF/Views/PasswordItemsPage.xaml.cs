@@ -9,6 +9,7 @@ using VaultGuard.WPF.Helpers;
 using VaultGuard.WPF.Models;
 using VaultGuard.Models;
 using VaultGuard.Services.Interfaces;
+using VaultGuard.Services.Services;
 using VaultGuard.DAL.Seed;
 using VaultGuard.WPF.Services;
 using Microsoft.EntityFrameworkCore;
@@ -996,6 +997,116 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
         return row;
     }
 
+    // ── History ─────────────────────────────────────────────────────────────────
+
+    private IItemHistoryService? History => _serviceProvider?.GetService<IItemHistoryService>();
+    private bool _historyOpen;
+    private int _historyCount;
+
+    private async Task LoadHistoryAsync(int itemId)
+    {
+        var list = GetElement<StackPanel>("DetailHistoryList");
+        if (list == null) return;
+        IReadOnlyList<ItemVersionInfo> versions = Array.Empty<ItemVersionInfo>();
+        try { if (History is { } svc) versions = await svc.ListAsync(itemId); }
+        catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Warning("Couldn't list item history", ex); }
+        if (_selectedItem?.Id != itemId) return; // another item was opened meanwhile
+        list.Children.Clear();
+        foreach (var v in versions) list.Children.Add(HistoryRow(itemId, v));
+        _historyCount = versions.Count;
+        ShowHistoryState();
+    }
+
+    private void ShowHistoryState()
+    {
+        if (GetElement<TextBlock>("HistoryHeaderText") is { } header)
+            header.Text = _historyCount == 0 ? "HISTORY" : $"HISTORY ({_historyCount})";
+        if (GetElement<Button>("ToggleHistoryButton") is { } toggle)
+        {
+            toggle.Content = _historyOpen ? "Hide" : "Show";
+            toggle.Visibility = _historyCount == 0 ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (GetElement<StackPanel>("DetailHistoryList") is { } list)
+            list.Visibility = _historyOpen && _historyCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (GetElement<TextBlock>("NoHistoryText") is { } empty)
+            empty.Visibility = _historyCount == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ToggleHistoryButton_Click(object sender, RoutedEventArgs e)
+    {
+        _historyOpen = !_historyOpen;
+        ShowHistoryState();
+    }
+
+    private FrameworkElement HistoryRow(int itemId, ItemVersionInfo version)
+    {
+        var secondary = TryFindResource("ModernTextSecondaryBrush") as System.Windows.Media.Brush;
+        var accent = TryFindResource("ModernAccentBrush") as System.Windows.Media.Brush;
+
+        var grid = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var icon = new TextBlock { Text = "\uE81C", FontFamily = new System.Windows.Media.FontFamily("Segoe MDL2 Assets"), FontSize = 16,
+                                   Foreground = accent, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(new TextBlock { Text = $"{version.CreatedAt.ToLocalTime():d MMM yyyy, HH:mm} · {version.Title}", FontSize = 13,
+                                          TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = version.Title });
+        if (version.Changes.Count > 0)
+            text.Children.Add(new TextBlock { Text = "Changed after this: " + string.Join(", ", version.Changes), FontSize = 11,
+                                              Foreground = secondary, TextWrapping = TextWrapping.Wrap });
+
+        var restore = new Button
+        {
+            Content = "Restore", Style = TryFindResource("ModernSecondaryButtonStyle") as Style, FontSize = 11,
+            Padding = new Thickness(8, 3, 8, 3), VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "Put the item back the way it was. The current version is kept in History, so you can undo this."
+        };
+        restore.Click += async (_, _) => await RestoreVersionAsync(itemId, version);
+
+        Grid.SetColumn(icon, 0); Grid.SetColumn(text, 1); Grid.SetColumn(restore, 2);
+        grid.Children.Add(icon); grid.Children.Add(text); grid.Children.Add(restore);
+        return new Border
+        {
+            Child = grid, Padding = new Thickness(10, 6, 6, 6), CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 0, 0, 4),
+            BorderThickness = new Thickness(1), BorderBrush = TryFindResource("ModernBorderBrush") as System.Windows.Media.Brush,
+            Background = TryFindResource("ModernFormBackgroundBrush") as System.Windows.Media.Brush
+        };
+    }
+
+    private async Task RestoreVersionAsync(int itemId, ItemVersionInfo version)
+    {
+        var confirm = new ModernWpf.Controls.ContentDialog
+        {
+            Title = "Restore this version?",
+            Content = $"The item goes back to how it was on {version.CreatedAt.ToLocalTime():d MMM yyyy 'at' HH:mm}. " +
+                      "What it is now is kept in History, so you can undo this.",
+            PrimaryButtonText = "Restore",
+            CloseButtonText = "Cancel",
+            DefaultButton = ModernWpf.Controls.ContentDialogButton.Primary
+        };
+        ConfigureDialogForCentering(confirm);
+        if (await confirm.ShowAsync() != ModernWpf.Controls.ContentDialogResult.Primary) return;
+
+        try
+        {
+            if (History is not { } svc || !await svc.RestoreAsync(itemId, version.Id))
+            {
+                ToastService.Instance.Error("That version couldn't be restored.");
+                return;
+            }
+            ToastService.Instance.Success("Earlier version restored.");
+            _historyOpen = true;
+            await ReloadAfterSaveAsync(itemId);
+        }
+        catch (Exception ex)
+        {
+            VaultGuard.Services.Logging.AppLogger.Warning("Restoring an item version failed", ex);
+            ToastService.Instance.Error(ex is VaultGuard.Services.Security.VaultKeyRequiredException ? ex.Message : $"Couldn't restore: {ex.Message}");
+        }
+    }
+
     private static T? FindParent<T>(DependencyObject child) where T : DependencyObject
     {
         for (var d = child; d != null; d = System.Windows.Media.VisualTreeHelper.GetParent(d))
@@ -1405,6 +1516,7 @@ public sealed partial class PasswordItemsPage : System.Windows.Controls.Page
 
         // Custom fields — always visible, refresh list
         _ = LoadAttachmentsAsync(item.Id);
+        _ = LoadHistoryAsync(item.Id);
         try { RefreshDetailCustomFields(); }
         catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Error($"Operation failed", ex); }
 
