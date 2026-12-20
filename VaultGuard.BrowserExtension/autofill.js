@@ -2,8 +2,9 @@
 //
 // Everything is drawn in a closed Shadow DOM overlay attached to <html>, so the page's CSS can't distort it and
 // the page's scripts can't read it, and the page's own markup is never modified (the old script wrapped inputs
-// in new elements, which broke some layouts). Nothing is ever filled automatically: only when the user picks
-// something, and only into visible fields — hidden "harvesting" forms get nothing.
+// in new elements, which broke some layouts). Nothing is filled unless the user picks it, with one exception: the
+// one-time code of a login the user just filled in this tab, on the same site. Only visible fields are filled, so
+// hidden "harvesting" forms get nothing.
 (() => {
   if (window.top !== window || window.__vaultGuardAutofill) return;
   window.__vaultGuardAutofill = true;
@@ -27,12 +28,25 @@
   function isVisible(f) {
     if (f.disabled || f.readOnly || f.type === 'hidden') return false;
     const r = f.getBoundingClientRect();
-    if (r.width < 40 || r.height < 14) return false;
+    if (r.width < (f.maxLength === 1 ? 14 : 40) || r.height < 14) return false; // one-digit code boxes are narrow
     const cs = getComputedStyle(f);
     return cs.visibility !== 'hidden' && cs.display !== 'none' && parseFloat(cs.opacity || '1') > 0.05;
   }
 
   function scopeOf(f) { return f.form || f.closest('form, [role="form"], dialog') || document; }
+
+  // A code split over one box per digit (maxlength 1, numeric), side by side in the same form.
+  const isDigitBox = (f) => f.maxLength === 1 && TEXTY_OR_NUM.has((f.type || 'text').toLowerCase())
+    && (/numeric|decimal/.test(attr(f, 'inputmode')) || ['tel', 'number'].includes((f.type || '').toLowerCase()) || attr(f, 'autocomplete') === 'one-time-code' || /digit|code|otp/.test(hint(f)));
+  const TEXTY_OR_NUM = new Set(['text', 'tel', 'number', '']);
+  const digitBoxes = (f) => [...scopeOf(f).querySelectorAll('input')].filter(i => i.maxLength === 1 && isDigitBox(i) && isVisible(i));
+
+  /** Fills a one-time code: into one box, or digit by digit when the site uses a box per digit. */
+  function fillOtp(field, code) {
+    const boxes = field.maxLength === 1 ? digitBoxes(field) : [];
+    if (boxes.length >= code.length) code.split('').forEach((d, i) => setValue(boxes[i], d));
+    else setValue(field, code);
+  }
 
   function classify(f) {
     if (!(f instanceof HTMLInputElement)) return null;
@@ -41,6 +55,10 @@
     const h = hint(f);
     if (ac.startsWith('cc-') || /card.?num|cc.?num|cardnumber|\bcvv\b|\bcvc\b|csc|expir/.test(h)) return 'card';
     if (ac === 'one-time-code' || (/(\botp\b|totp|2fa|mfa|one.?time|verification.?code|auth.?code|security.?code)/.test(h) && (f.maxLength <= 0 || f.maxLength <= 10))) return 'otp';
+    if (isDigitBox(f)) {                                  // one box per digit: one icon, on the first box
+      const boxes = digitBoxes(f);
+      return boxes.length >= 4 && boxes.length <= 8 && boxes[0] === f ? 'otp' : null;
+    }
     if (type === 'password') {
       const pwCount = scopeOf(f).querySelectorAll('input[type="password"]').length;
       return ac === 'new-password' || pwCount >= 2 || /new|confirm|create|register|sign.?up/.test(h) ? 'new-password' : 'password';
@@ -106,6 +124,8 @@
   function scan() {
     document.querySelectorAll('input').forEach(track);
     for (const [f, st] of fields) if (!f.isConnected) { st.icon.remove(); fields.delete(f); }
+    // A code box has appeared (or been shown): ask once per box whether a just-filled login's code goes in it.
+    for (const [f, st] of fields) if (st.kind === 'otp' && !totpAsked.has(f) && !f.value && isVisible(f)) { totpAsked.add(f); scheduleTotpFill(); }
     position();
   }
 
@@ -166,7 +186,7 @@
           title: c.title, sub: `One-time code · ${c.username || ''}`, initial: c.title,
           run: async () => {
             const t = await send({ action: 'getTotpCode', itemId: c.id, domain: HOST });
-            if (t?.success) { setValue(field, t.code); toast('One-time code filled'); } else toast(t?.error || 'No code available');
+            if (t?.success) { fillOtp(field, String(t.code)); toast('One-time code filled'); } else toast(t?.error || 'No code available');
           }
         }));
       } else {
@@ -307,6 +327,7 @@
     const filledUser = !!(user && c.username && setValue(user, c.username));
     const filledPw = !!(pws[0] && c.password && setValue(pws[0], c.password));
     toast(`Filled ${c.title || 'login'}`);
+    if (c.hasTotp) send({ action: 'rememberTotpLogin', itemId: c.id });
     copyTotpAfterFill(c);
     // Sign in for the user only on a sign-in form: never submit a sign-up or change-password form for them.
     if (filledPw && fields.get(pws[0])?.kind === 'password') submitAfterFill(pws[0]);
@@ -315,6 +336,26 @@
       send({ action: 'startPendingFill', itemId: c.id });
       submitAfterFill(user);
     }
+  }
+
+  // ---------- one-time code on the 2-step page ----------
+  // A login with an authenticator was just filled in this tab: when the code box appears, fill the current code.
+  let totpTimer = 0, totpBusy = false;
+  const totpAsked = new WeakSet();
+  function scheduleTotpFill() { clearTimeout(totpTimer); totpTimer = setTimeout(autoFillTotp, 300); }
+
+  async function autoFillTotp() {
+    if (totpBusy) return;
+    const field = [...fields.entries()].find(([f, st]) => st.kind === 'otp' && isVisible(f) && !f.value)?.[0];
+    if (!field) return;
+    totpBusy = true;
+    try {
+      const t = await send({ action: 'takeTotpFill' });
+      if (!t?.success || !t.code || field.value) return;
+      fillOtp(field, t.code);
+      if (menu && menu.field === field) closeMenu();
+      toast(`One-time code filled (valid ${t.secondsRemaining ?? 30} s)`);
+    } finally { totpBusy = false; }
   }
 
   // ---------- sign in after filling ----------
@@ -420,6 +461,7 @@
       if (!r?.pending) { pendingChecks = 99; return; }
       if (r.error) { toast(r.error); await send({ action: 'takePendingFill', step: 'done' }); pendingChecks = 99; return; }
       const c = r.credential;
+      if (c?.hasTotp) send({ action: 'rememberTotpLogin', itemId: c.id });
       const visible = (kind) => [...fields.entries()].filter(([f, st]) => kinds(kind).includes(st.kind) && isVisible(f)).map(([f]) => f);
       const pw = visible('password')[0];
       const user = (pw ? sameScope(pw, ['username'])[0] : null) || visible('username')[0];

@@ -82,6 +82,9 @@ Tries connection methods in this order:
 6. Click "Copy" or "Fill in Page"
 
 
+**2-step codes:** if a login has an authenticator, fill it as usual. When the site asks for the code,
+Vault Guard puts it in for you.
+
 **On a sign-up page:** click the new-password box and choose **Use a strong password**, or press
 Ctrl+Shift+G. When you create the account, Vault Guard saves the login for you; you'll see
 "Saved to Vault Guard".

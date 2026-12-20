@@ -290,7 +290,7 @@ class VaultGuardPopup {
 
   /** "Offer to save logins" switch + the sites the user chose "Never for this site" on. */
   async renderSaveLoginSettings() {
-    const local = await ext.storage.local.get(['offerToSaveLogins', 'neverSaveSites', 'copyTotpAfterFill', 'phishingGuard', 'reuseTrustedSites', 'autoSubmitAfterFill']);
+    const local = await ext.storage.local.get(['offerToSaveLogins', 'neverSaveSites', 'copyTotpAfterFill', 'autofillTotp', 'phishingGuard', 'reuseTrustedSites', 'autoSubmitAfterFill']);
     const submitEl = document.getElementById('autoSubmitAfterFill');
     if (submitEl) submitEl.checked = local.autoSubmitAfterFill !== false;
     const guardEl = document.getElementById('phishingGuard');
@@ -302,6 +302,8 @@ class VaultGuardPopup {
     if (offerEl) offerEl.checked = local.offerToSaveLogins !== false;
     const totpEl = document.getElementById('copyTotpAfterFill');
     if (totpEl) totpEl.checked = local.copyTotpAfterFill !== false;
+    const autoTotpEl = document.getElementById('autofillTotp');
+    if (autoTotpEl) autoTotpEl.checked = local.autofillTotp !== false;
     const never = local.neverSaveSites || [];
     const summary = document.getElementById('neverSaveSummary');
     const clearBtn = document.getElementById('clearNeverSaveBtn');
@@ -363,6 +365,8 @@ class VaultGuardPopup {
       if (offerEl) await ext.storage.local.set({ offerToSaveLogins: offerEl.checked });
       const totpEl = document.getElementById('copyTotpAfterFill');
       if (totpEl) await ext.storage.local.set({ copyTotpAfterFill: totpEl.checked });
+      const autoTotpEl = document.getElementById('autofillTotp');
+      if (autoTotpEl) await ext.storage.local.set({ autofillTotp: autoTotpEl.checked });
       const submitEl = document.getElementById('autoSubmitAfterFill');
       if (submitEl) await ext.storage.local.set({ autoSubmitAfterFill: submitEl.checked });
       const guardEl = document.getElementById('phishingGuard');

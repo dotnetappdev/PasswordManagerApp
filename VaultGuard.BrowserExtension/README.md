@@ -52,7 +52,11 @@ you're on.
   single-page app that never submits), the usual "Save login?" card appears instead. While the app is
   locked, it asks you to unlock and then save. The generated password is held only in the browser's
   session memory, for 10 minutes.
-- **One-time codes** from logins that have an authenticator set up.
+- **One-time codes filled for you.** After you fill a login that has an authenticator, the extension fills
+  its current code into the site's 2-step box as soon as the box appears. It works with one box or a box per
+  digit. It only happens within 5 minutes, in the same tab, on the same site, and the app checks that the login
+  belongs to that site. You can still pick a code from the menu on any code box. To turn it off, use the
+  popup's Settings → "Fill one-time code on the 2-step page".
 - **Cards** at checkout: number, name, expiry and CVC.
 - **Authenticator QR detection.** When a site shows a 2FA setup QR code, the extension offers to
   save it to the matching login.

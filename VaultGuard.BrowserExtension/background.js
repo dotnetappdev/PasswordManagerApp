@@ -155,6 +155,12 @@ class VaultGuardBackground {
         case 'captureLogin':
           sendResponse(await this.captureLogin(request, sender));
           break;
+        case 'rememberTotpLogin':
+          sendResponse(await this.rememberTotpLogin(request, sender));
+          break;
+        case 'takeTotpFill':
+          sendResponse(await this.takeTotpFill(sender));
+          break;
         case 'rememberGeneratedPassword':
           sendResponse(await this.rememberGeneratedPassword(request, sender));
           break;
@@ -524,6 +530,40 @@ class VaultGuardBackground {
     if (!c) return { pending: true, error: r?.error || `Vault Guard won't fill this login on ${site.host}: it doesn't match the login's saved website.` };
     return { pending: true, usernameDone: !!p.usernameDone,
              credential: { id: c.id, title: c.title, username: c.username || '', password: c.password || '', hasTotp: !!c.hasTotp } };
+  }
+
+  // ---------- One-time code on the 2-step page ----------
+  // After a login that has an authenticator is filled, the tab remembers which login it was (memory only, 5 minutes).
+  // When a one-time-code box then appears on that site, the page asks for the code and fills it. The page never
+  // names the login: the background uses the one it remembered, and the app checks it belongs to the tab's site.
+
+  static TOTP_TTL_MS = 300000;
+
+  totpKey(tabId) { return `totpFill:${tabId}`; }
+
+  async rememberTotpLogin(request, sender) {
+    const site = this.senderSite(sender);
+    if (!site || !sender?.tab?.id || !Number.isInteger(request.itemId)) return { success: false };
+    await (await this.sessionStore()).set({ [this.totpKey(sender.tab.id)]: { itemId: request.itemId, host: site.host, at: Date.now() } });
+    return { success: true };
+  }
+
+  async takeTotpFill(sender) {
+    if (!sender?.tab?.id) return { success: false };
+    const store = await this.sessionStore();
+    const key = this.totpKey(sender.tab.id);
+    const t = (await store.get(key))[key];
+    if (!t) return { success: false };
+    const site = this.senderSite(sender);
+    if (!site || Date.now() - t.at > VaultGuardBackground.TOTP_TTL_MS) { await store.remove(key); return { success: false }; }
+    if (this.siteKey(site.host) !== this.siteKey(t.host)) return { success: false }; // another site: keep it for the way back
+    const pref = await ext.storage.local.get('autofillTotp');
+    if (pref.autofillTotp === false) { await store.remove(key); return { success: false, off: true }; }
+    if (!(await this.hasAccess())) return { success: false };
+    const r = await this.sendNativeMessage({ action: 'getTotpCode', itemId: t.itemId, domain: site.host });
+    if (!r?.success || !r.code) return { success: false, error: r?.error };
+    await store.remove(key); // one code per sign-in
+    return { success: true, code: String(r.code), secondsRemaining: r.secondsRemaining };
   }
 
   // ---------- "Save this login?" ----------
