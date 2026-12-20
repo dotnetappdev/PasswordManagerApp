@@ -1,9 +1,11 @@
 @* After unlocking: keep emergency access current (key pair, re-wrapped vault key for trusted contacts) and tell
-   the user when a trusted contact has asked for access. Renders nothing. *@
+   the user when a trusted contact has asked for access; then shared vaults (keys for new members, members' changes,
+   fresh shared copies). Renders nothing. *@
 @using VaultGuard.Services.Emergency
 @using VaultGuard.Components.Shared.Services
 @using MudBlazor
 @inject EmergencyAccessService Emergency
+@inject VaultGuard.Services.Sharing.SharedVaultService Sharing
 @inject EmergencySession Session
 @inject ISnackbar Snackbar
 @inject NavigationManager Navigation
@@ -36,5 +38,12 @@
         }
         catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Warning("Emergency access refresh failed", ex); }
         finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(key); }
+
+        try
+        {
+            var applied = await Sharing.SyncAsync();
+            if (applied > 0) Snackbar.Add($"Applied {applied} change(s) people made in vaults you share.", Severity.Info);
+        }
+        catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Warning("Shared vault sync failed", ex); }
     }
 }

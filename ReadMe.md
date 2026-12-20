@@ -587,6 +587,7 @@ Start here, then dive into a topic:
 | [`docs/ATTACHMENTS.md`](docs/ATTACHMENTS.md) | Encrypted file attachments on vault items (Windows, Web, phone) |
 | [`docs/ENCRYPTED_BACKUP.md`](docs/ENCRYPTED_BACKUP.md) | Password-protected .vgbackup files: back up and restore on any app or account |
 | [`docs/ITEM_HISTORY.md`](docs/ITEM_HISTORY.md) | Item history: earlier versions of an item, kept on every edit, with Restore |
+| [`docs/SHARED_VAULTS.md`](docs/SHARED_VAULTS.md) | Shared vaults: share a vault with family or a team, view only or with edit access |
 | [`docs/DATABASE.md`](docs/DATABASE.md) | Providers, EF Identity setup, MySQL, migrations |
 | [`docs/UI_AND_UX.md`](docs/UI_AND_UX.md) | Design system, theming, validation UX, accessibility, navigation |
 | [`docs/TESTING.md`](docs/TESTING.md) | Unit/integration tests, Playwright UI automation, and the Allure dashboard |

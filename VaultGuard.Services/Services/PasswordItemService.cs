@@ -71,6 +71,7 @@ public class PasswordItemService : IPasswordItemService
 
     public async Task<IEnumerable<PasswordItem>> GetAllAsync()
     {
+        await ApplySharedChangesAsync();
         return await (await OwnedAsync())
             .Include(p => p.LoginItem)
             .Include(p => p.CreditCardItem)
@@ -123,6 +124,7 @@ public class PasswordItemService : IPasswordItemService
         
         _context.PasswordItems.Add(item);
         await _context.SaveChangesAsync();
+        await PublishSharedAsync(item.Id);
         return item;
     }
 
@@ -172,7 +174,42 @@ public class PasswordItemService : IPasswordItemService
 
         _context.PasswordItems.Update(item);
         await _context.SaveChangesAsync();
+        await PublishSharedAsync(item.Id);
         return item;
+    }
+
+    /// <summary>Keeps the shared copy of an item in a shared vault current (best effort: never stops a save).</summary>
+    private async Task PublishSharedAsync(int itemId)
+    {
+        if (_currentUser == null) return;
+        try
+        {
+            if (await _currentUser.GetUserIdAsync() is not { } userId) return;
+            using var cipher = await _currentUser.GetSessionCipherAsync();
+            if (cipher == null) return;
+            await VaultGuard.Services.Sharing.SharedVaultSync.ItemChangedAsync(_context, itemId, userId, cipher);
+        }
+        catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Warning("Shared vault copy not updated", ex); }
+    }
+
+    private bool _applyingShared;
+
+    /// <summary>Applies changes people made in vaults this user shares with them (best effort).</summary>
+    private async Task ApplySharedChangesAsync()
+    {
+        if (_currentUser == null || _applyingShared) return;
+        try
+        {
+            _applyingShared = true;
+            if (await _currentUser.GetUserIdAsync() is not { } userId) return;
+            if (!await _context.SharedVaultItems.AnyAsync(r => r.Pending && _context.SharedVaults.Any(s => s.Id == r.SharedVaultId && s.OwnerId == userId)))
+                return;
+            using var cipher = await _currentUser.GetSessionCipherAsync();
+            if (cipher == null) return;
+            await VaultGuard.Services.Sharing.SharedVaultSync.ApplyPendingAsync(_context, userId, cipher, this);
+        }
+        catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Warning("Shared vault changes not applied", ex); }
+        finally { _applyingShared = false; }
     }
 
     /// <summary>
@@ -244,6 +281,7 @@ public class PasswordItemService : IPasswordItemService
             item.IsDeleted = true;
             item.LastModified = DateTime.UtcNow;
             await _context.SaveChangesAsync();
+            await PublishSharedAsync(item.Id); // no longer shared
         }
     }
 
@@ -255,6 +293,7 @@ public class PasswordItemService : IPasswordItemService
         item.IsDeleted = false;
         item.LastModified = DateTime.UtcNow;
         await _context.SaveChangesAsync();
+        await PublishSharedAsync(item.Id);
         return true;
     }
 
@@ -267,6 +306,7 @@ public class PasswordItemService : IPasswordItemService
 
         _context.PasswordItems.Remove(item);
         await _context.SaveChangesAsync();
+        await PublishSharedAsync(id);
         return true;
     }
 

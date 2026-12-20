@@ -480,6 +480,7 @@ public sealed partial class MainWindow : Window
                 "SecurityDashboard" => new Views.DashboardPage(),
                 "Security"          => new Views.SecurityPage(),
                 "EmergencyAccess"   => new Views.EmergencyAccessPage(),
+                "SharedVaults"      => new Views.SharedVaultsPage(),
                 "Import"            => new Views.ImportPage(),
                 "Settings"          => new Views.SettingsPage(),
                 "Home"              => new Views.DashboardPage(),
@@ -777,6 +778,7 @@ public sealed partial class MainWindow : Window
             case Views.PasskeysPage p:       p.OnNavigatedTo(e);      break;
             case Views.SecurityPage p:       p.OnNavigatedTo(e);      break;
             case Views.EmergencyAccessPage p: p.OnNavigatedTo(e);     break;
+            case Views.SharedVaultsPage p:   p.OnNavigatedTo(e);      break;
         }
     }
 

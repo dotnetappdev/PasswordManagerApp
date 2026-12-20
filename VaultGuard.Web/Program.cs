@@ -165,6 +165,7 @@ builder.Services.AddIdentity<ApplicationUser, ApplicationRole>(options =>
 builder.Services.AddScoped<IPasswordItemService, VaultGuard.Services.PasswordItemService>();
 builder.Services.AddScoped<IAttachmentService, VaultGuard.Services.Services.AttachmentService>();
 builder.Services.AddScoped<VaultGuard.Services.Services.IItemHistoryService, VaultGuard.Services.Services.ItemHistoryService>();
+builder.Services.AddScoped<VaultGuard.Services.Sharing.SharedVaultService>();
 builder.Services.AddScoped<ITagService, VaultGuard.Services.TagService>();
 builder.Services.AddScoped<ICategoryInterface, VaultGuard.Services.Services.CategoryService>();
 

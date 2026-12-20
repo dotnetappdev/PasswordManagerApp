@@ -1,0 +1,354 @@
+@* Shared vaults (family / team sharing): the page body, shared by Web (/shared-vaults) and the MAUI app. *@
+@using MudBlazor
+@using VaultGuard.Models
+@using VaultGuard.Services.Sharing
+@using VaultGuard.Components.Shared.Services
+@inject SharedVaultService Sharing
+@inject EmergencySession Session
+@inject SecureClipboard Clipboard
+@inject ISnackbar Snackbar
+@inject IDialogService Dialogs
+
+<MudText Typo="Typo.h4" Class="mb-1">Shared vaults</MudText>
+<MudText Class="mb-5 mud-text-secondary">
+    Share a vault with family or a team: they see the items in it, and with full access they can add and change them
+    too. Only that vault is shared. It stays encrypted, with a key only the people you share with can open.
+</MudText>
+
+@if (!_loaded)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+<MudGrid>
+    <MudItem xs="12" md="6">
+        <MudPaper Class="pa-4" Outlined="true" data-testid="share-form">
+            <MudText Typo="Typo.h6" Class="mb-2">Share a vault</MudText>
+            <MudText Typo="Typo.body2" Class="mb-3 mud-text-secondary">@NeedsAccount</MudText>
+            @if (_vaults.Count == 0)
+            {
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">You don't have a vault to share yet. Make one in Vaults first.</MudText>
+            }
+            else
+            {
+                <div class="d-flex gap-2 flex-wrap align-end">
+                    <MudSelect T="int" @bind-Value="_vaultId" Label="Vault" Style="min-width:160px;">
+                        @foreach (var v in _vaults) { <MudSelectItem Value="v.Id">@v.Name</MudSelectItem> }
+                    </MudSelect>
+                    <MudTextField T="string" @bind-Value="_email" Label="Their email" Style="min-width:220px;" />
+                    <MudSelect T="bool" @bind-Value="_canEdit" Label="They can" Style="min-width:150px;">
+                        <MudSelectItem Value="false">View only</MudSelectItem>
+                        <MudSelectItem Value="true">View and edit</MudSelectItem>
+                    </MudSelect>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ShareAsync" Disabled="_busy">Share</MudButton>
+                </div>
+            }
+
+            @foreach (var s in _mine)
+            {
+                <MudPaper Class="pa-3 mt-3" Elevation="0" Style="border:1px solid var(--mud-palette-lines-default);" data-testid="my-share">
+                    <div class="d-flex align-center">
+                        <div style="flex:1; min-width:0;">
+                            <MudText Style="font-weight:600;">@s.VaultName</MudText>
+                            <MudText Typo="Typo.caption" Class="mud-text-secondary">@Items(s.ItemCount) · shared with @People(s.Members.Count)</MudText>
+                        </div>
+                        <MudButton Size="Size.Small" Color="Color.Error" Variant="Variant.Text" OnClick="@(() => StopAsync(s))">Stop sharing</MudButton>
+                    </div>
+                    @foreach (var m in s.Members)
+                    {
+                        <div class="d-flex align-center gap-2 mt-2">
+                            <div style="flex:1; min-width:0;">
+                                <MudText Typo="Typo.body2">@m.Email</MudText>
+                                @if (!m.Ready)
+                                {
+                                    <MudText Typo="Typo.caption" Class="mud-text-secondary">Waiting for them to sign in to Vault Guard once</MudText>
+                                }
+                            </div>
+                            <MudSelect T="bool" Value="m.CanEdit" ValueChanged="@(v => SetCanEditAsync(m, v))" Dense="true" Style="max-width:150px;">
+                                <MudSelectItem Value="false">View only</MudSelectItem>
+                                <MudSelectItem Value="true">View and edit</MudSelectItem>
+                            </MudSelect>
+                            <MudIconButton Icon="@Icons.Material.Filled.PersonRemove" Size="Size.Small" Color="Color.Error"
+                                           aria-label="@($"Stop sharing with {m.Email}")" OnClick="@(() => RemoveAsync(m))" />
+                        </div>
+                    }
+                </MudPaper>
+            }
+        </MudPaper>
+    </MudItem>
+
+    <MudItem xs="12" md="6">
+        <MudPaper Class="pa-4" Outlined="true" data-testid="shared-with-me">
+            <MudText Typo="Typo.h6" Class="mb-2">Shared with you</MudText>
+            @if (_theirs.Count == 0)
+            {
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">Nobody has shared a vault with you yet.</MudText>
+            }
+            @foreach (var s in _theirs)
+            {
+                <MudPaper Class="pa-3 mt-3" Elevation="0" Style="border:1px solid var(--mud-palette-lines-default);">
+                    <MudText Style="font-weight:600;">@s.VaultName</MudText>
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary">
+                        From @s.OwnerEmail · @(s.CanEdit ? "you can view and edit" : "view only") · @Items(s.ItemCount)
+                    </MudText>
+                    @if (!s.Ready)
+                    {
+                        <MudText Typo="Typo.caption" Class="d-block mud-text-secondary">Ready once @s.OwnerEmail next opens Vault Guard.</MudText>
+                    }
+                    <div class="d-flex gap-2 mt-2">
+                        <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" Disabled="!s.Ready" OnClick="@(() => OpenAsync(s))">Open</MudButton>
+                        <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error" OnClick="@(() => LeaveAsync(s))">Leave</MudButton>
+                    </div>
+                </MudPaper>
+            }
+        </MudPaper>
+    </MudItem>
+</MudGrid>
+}
+
+@if (_open != null)
+{
+    <MudPaper Class="pa-4 mt-4" Outlined="true" data-testid="shared-vault">
+        <div class="d-flex align-center mb-2 gap-2">
+            <MudText Typo="Typo.h6" Style="flex:1;">@_open.VaultName <span class="mud-text-secondary" style="font-size:0.8em;">from @_open.OwnerEmail@(_open.CanEdit ? "" : " · view only")</span></MudText>
+            @if (_open.CanEdit)
+            {
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" OnClick="@(() => Edit(null))">Add item</MudButton>
+            }
+            <MudButton Size="Size.Small" OnClick="@(() => { _open = null; _items = new(); _editing = null; })">Close</MudButton>
+        </div>
+
+        @if (_editing != null)
+        {
+            <MudPaper Class="pa-3 mb-3" Elevation="0" Style="border:1px solid var(--mud-palette-primary);" data-testid="shared-edit">
+                <MudText Style="font-weight:600;" Class="mb-2">@(_editingRow == 0 ? "New item" : "Edit item")</MudText>
+                <MudTextField T="string" @bind-Value="_editing.Title" Label="Title" Required="true" />
+                @if (_editing.LoginItem != null)
+                {
+                    <MudTextField T="string" @bind-Value="_editing.LoginItem.Username" Label="Username / Email" />
+                    <MudTextField T="string" @bind-Value="_editing.LoginItem.Password" Label="Password" InputType="@(_showEditPw ? InputType.Text : InputType.Password)"
+                                  Adornment="Adornment.End" AdornmentIcon="@(_showEditPw ? Icons.Material.Filled.VisibilityOff : Icons.Material.Filled.Visibility)"
+                                  OnAdornmentClick="@(() => _showEditPw = !_showEditPw)" AdornmentAriaLabel="Show password" />
+                    <MudTextField T="string" @bind-Value="_editing.LoginItem.WebsiteUrl" Label="Website" />
+                    <MudTextField T="string" @bind-Value="_editing.LoginItem.Notes" Label="Notes" Lines="3" />
+                }
+                else if (_editing.SecureNoteItem != null)
+                {
+                    <MudTextField T="string" @bind-Value="_editing.SecureNoteItem.Content" Label="Note" Lines="5" />
+                }
+                <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-1">
+                    Everyone you share with sees this straight away. @_open.OwnerEmail's own copy is updated the next time they open Vault Guard.
+                </MudText>
+                <div class="d-flex gap-2 mt-2">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
+                    <MudButton OnClick="@(() => _editing = null)">Cancel</MudButton>
+                </div>
+            </MudPaper>
+        }
+
+        @if (_items.Count == 0)
+        {
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">There's nothing in this vault yet.</MudText>
+        }
+        <MudTable Items="_items" Dense="true" Hover="true" Breakpoint="Breakpoint.Sm" Elevation="0" Style="@(_items.Count == 0 ? "display:none" : "")">
+            <HeaderContent><MudTh>Item</MudTh><MudTh>Username</MudTh><MudTh>Password</MudTh><MudTh>Website</MudTh><MudTh></MudTh></HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="Item">
+                    @context.Item.Title
+                    @if (context.Pending)
+                    {
+                        <MudTooltip Text="@($"Changed by {context.ChangedBy}. {_open.OwnerEmail}'s copy is updated next time they open Vault Guard.")">
+                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">Changed</MudChip>
+                        </MudTooltip>
+                    }
+                </MudTd>
+                <MudTd DataLabel="Username">
+                    @{ var user = context.Item.LoginItem?.Username ?? context.Item.WiFiItem?.NetworkName; }
+                    @user
+                    @if (!string.IsNullOrEmpty(user))
+                    {
+                        <MudIconButton Icon="@Icons.Material.Filled.ContentCopy" Size="Size.Small" aria-label="Copy username" OnClick="@(() => CopyAsync(user, "Username"))" />
+                    }
+                </MudTd>
+                <MudTd DataLabel="Password">
+                    @{ var secret = context.Item.LoginItem?.Password ?? context.Item.WiFiItem?.Password ?? context.Item.CreditCardItem?.CardNumber; }
+                    @if (!string.IsNullOrEmpty(secret))
+                    {
+                        <code>@(_shown.Contains(context.RowId) ? secret : "••••••••")</code>
+                        <MudIconButton Icon="@(_shown.Contains(context.RowId) ? Icons.Material.Filled.VisibilityOff : Icons.Material.Filled.Visibility)" Size="Size.Small"
+                                       aria-label="Show password" OnClick="@(() => Toggle(context.RowId))" />
+                        <MudIconButton Icon="@Icons.Material.Filled.ContentCopy" Size="Size.Small" aria-label="Copy password" OnClick="@(() => CopyAsync(secret, "Password"))" />
+                    }
+                </MudTd>
+                <MudTd DataLabel="Website">@(new[] { context.Item.LoginItem?.WebsiteUrl, context.Item.LoginItem?.Website, context.Item.Website }.FirstOrDefault(w => !string.IsNullOrWhiteSpace(w)))</MudTd>
+                <MudTd>
+                    @if (_open.CanEdit)
+                    {
+                        <MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" aria-label="Edit" OnClick="@(() => Edit(context))" />
+                        <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error" aria-label="Delete" OnClick="@(() => DeleteAsync(context))" />
+                    }
+                </MudTd>
+            </RowTemplate>
+        </MudTable>
+    </MudPaper>
+}
+
+@code {
+    /// <summary>Where the other person's account has to be, e.g. "on this server".</summary>
+    [Parameter] public string NeedsAccount { get; set; } = "They need a Vault Guard account on this server, and to have signed in once.";
+
+    private bool _loaded, _busy, _canEdit, _showEditPw;
+    private int _vaultId;
+    private string _email = "";
+    private IReadOnlyList<VaultGuard.Models.Vault> _vaults = Array.Empty<VaultGuard.Models.Vault>();
+    private IReadOnlyList<OwnedShareInfo> _mine = Array.Empty<OwnedShareInfo>();
+    private IReadOnlyList<SharedWithMeInfo> _theirs = Array.Empty<SharedWithMeInfo>();
+    private SharedWithMeInfo? _open;
+    private List<SharedItem> _items = new();
+    private readonly HashSet<int> _shown = new();
+    private PasswordItem? _editing;
+    private int _editingRow;
+
+    // The user comes from the browser's vault session (JS interop), so load after the first render.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        if (await Session.LoadAsync())
+        {
+            try
+            {
+                var applied = await Sharing.SyncAsync();
+                if (applied > 0) Snackbar.Add($"Applied {applied} change(s) people made in vaults you share.", Severity.Info);
+            }
+            catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Warning("Shared vault sync failed", ex); }
+            await ReloadAsync();
+        }
+        _loaded = true;
+        StateHasChanged();
+    }
+
+    private async Task ReloadAsync()
+    {
+        _vaults = await Sharing.MyVaultsAsync();
+        if (_vaults.Count > 0 && _vaults.All(v => v.Id != _vaultId)) _vaultId = _vaults[0].Id;
+        _mine = await Sharing.MySharesAsync();
+        _theirs = await Sharing.SharedWithMeAsync();
+    }
+
+    private static string Items(int n) => n == 1 ? "1 item" : $"{n} items";
+    private static string People(int n) => n == 1 ? "1 person" : $"{n} people";
+
+    private async Task ShareAsync()
+    {
+        _busy = true;
+        try
+        {
+            var error = await Sharing.ShareAsync(_vaultId, _email, _canEdit);
+            if (error != null) { Snackbar.Add(error, Severity.Warning); return; }
+            Snackbar.Add($"Shared with {_email.Trim()}.", Severity.Success);
+            _email = "";
+            await ReloadAsync();
+        }
+        catch (Exception ex) { Snackbar.Add($"Couldn't share the vault: {ex.Message}", Severity.Error); }
+        finally { _busy = false; }
+    }
+
+    private async Task SetCanEditAsync(ShareMemberInfo m, bool canEdit)
+    {
+        var error = await Sharing.SetCanEditAsync(m.Id, canEdit);
+        if (error != null) Snackbar.Add(error, Severity.Warning);
+        await ReloadAsync();
+    }
+
+    private async Task RemoveAsync(ShareMemberInfo m)
+    {
+        var ok = await Dialogs.ShowMessageBox("Stop sharing?",
+            $"{m.Email} won't see this vault any more. Items they already copied stay with them.", yesText: "Stop sharing", cancelText: "Cancel");
+        if (ok != true) return;
+        var error = await Sharing.RemoveMemberAsync(m.Id);
+        if (error != null) Snackbar.Add(error, Severity.Warning); else Snackbar.Add($"Stopped sharing with {m.Email}.", Severity.Info);
+        await ReloadAsync();
+    }
+
+    private async Task StopAsync(OwnedShareInfo s)
+    {
+        var ok = await Dialogs.ShowMessageBox("Stop sharing this vault?",
+            $"Nobody else will see {s.VaultName} any more. Your items aren't changed.", yesText: "Stop sharing", cancelText: "Cancel");
+        if (ok != true) return;
+        var error = await Sharing.StopSharingAsync(s.ShareId);
+        if (error != null) Snackbar.Add(error, Severity.Warning); else Snackbar.Add($"{s.VaultName} is no longer shared.", Severity.Info);
+        await ReloadAsync();
+    }
+
+    private async Task OpenAsync(SharedWithMeInfo s)
+    {
+        var (items, error) = await Sharing.OpenAsync(s.ShareId);
+        if (error != null) { Snackbar.Add(error, Severity.Warning); return; }
+        _open = s;
+        _items = items.ToList();
+        _shown.Clear();
+        _editing = null;
+    }
+
+    private async Task LeaveAsync(SharedWithMeInfo s)
+    {
+        var ok = await Dialogs.ShowMessageBox("Leave this vault?",
+            $"You won't see {s.VaultName} any more. {s.OwnerEmail} can share it with you again.", yesText: "Leave", cancelText: "Cancel");
+        if (ok != true) return;
+        await Sharing.LeaveAsync(s.ShareId);
+        if (_open?.ShareId == s.ShareId) { _open = null; _items = new(); }
+        await ReloadAsync();
+    }
+
+    private void Toggle(int rowId) { if (!_shown.Remove(rowId)) _shown.Add(rowId); }
+
+    private async Task CopyAsync(string? text, string what)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        try { await Clipboard.CopyAsync(text); Snackbar.Add($"{what} copied.", Severity.Success); }
+        catch { Snackbar.Add("Couldn't copy. Try again.", Severity.Error); }
+    }
+
+    private void Edit(SharedItem? row)
+    {
+        _showEditPw = false;
+        if (row == null)
+        {
+            _editingRow = 0;
+            _editing = new PasswordItem { Type = ItemType.Login, LoginItem = new LoginItem() };
+            return;
+        }
+        _editingRow = row.RowId;
+        // Edit a copy: the list keeps showing the saved values until the save succeeds.
+        _editing = VaultGuard.Services.Backup.EncryptedVaultBackup.FromSnapshot(VaultGuard.Services.Backup.EncryptedVaultBackup.Snapshot(row.Item).ToJsonString());
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_open == null || _editing == null) return;
+        if (_editing.LoginItem != null) _editing.LoginItem.Website = _editing.LoginItem.WebsiteUrl;
+        _busy = true;
+        try
+        {
+            var error = await Sharing.SaveAsync(_open.ShareId, _editingRow, _editing);
+            if (error != null) { Snackbar.Add(error, Severity.Warning); return; }
+            Snackbar.Add("Saved.", Severity.Success);
+            _editing = null;
+            await OpenAsync(_open);
+        }
+        catch (Exception ex) { Snackbar.Add($"Couldn't save: {ex.Message}", Severity.Error); }
+        finally { _busy = false; }
+    }
+
+    private async Task DeleteAsync(SharedItem row)
+    {
+        var ok = await Dialogs.ShowMessageBox("Delete this item?",
+            $"{row.Item.Title} is removed for everyone. It goes to {_open!.OwnerEmail}'s Recently Deleted, so they can bring it back.",
+            yesText: "Delete", cancelText: "Cancel");
+        if (ok != true) return;
+        var error = await Sharing.DeleteAsync(_open.ShareId, row.RowId);
+        if (error != null) { Snackbar.Add(error, Severity.Warning); return; }
+        await OpenAsync(_open);
+    }
+}

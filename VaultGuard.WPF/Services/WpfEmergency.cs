@@ -40,5 +40,17 @@ public static class WpfEmergency
                     ToastType.Warning, durationMs: 15000);
         }
         catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Warning("Emergency access refresh failed", ex); }
+
+        // Shared vaults (needs the key pair made above): keys for people who signed in since, their changes,
+        // fresh shared copies.
+        try
+        {
+            if (sp?.GetService<VaultGuard.Services.Sharing.SharedVaultService>() is { } sharing)
+            {
+                var applied = await sharing.SyncAsync();
+                if (applied > 0) ToastService.Instance.Show($"Applied {applied} change(s) people made in vaults you share.", ToastType.Info);
+            }
+        }
+        catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Warning("Shared vault sync failed", ex); }
     }
 }

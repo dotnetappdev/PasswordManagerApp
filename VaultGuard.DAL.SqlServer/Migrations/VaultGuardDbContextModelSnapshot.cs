@@ -1594,6 +1594,131 @@ namespace VaultGuard.DAL.SqlServer.Migrations
                     b.ToTable("SecureNoteItems");
                 });
 
+            modelBuilder.Entity("VaultGuard.Models.SharedVault", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("OwnerEmail")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("OwnerId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("OwnerKey")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("VaultId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("VaultName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OwnerId");
+
+                    b.HasIndex("VaultId");
+
+                    b.ToTable("SharedVaults");
+                });
+
+            modelBuilder.Entity("VaultGuard.Models.SharedVaultItem", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("ChangedBy")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("Payload")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("Pending")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("PendingDelete")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("SharedVaultId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("SourceItemId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SharedVaultId");
+
+                    b.HasIndex("SourceItemId");
+
+                    b.ToTable("SharedVaultItems");
+                });
+
+            modelBuilder.Entity("VaultGuard.Models.SharedVaultMember", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("AddedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("CanEdit")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("KeyId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<int>("SharedVaultId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("WrappedKey")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SharedVaultId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("SharedVaultMembers");
+                });
+
             modelBuilder.Entity("VaultGuard.Models.SmsSettings", b =>
                 {
                     b.Property<int>("Id")
@@ -2602,6 +2727,24 @@ namespace VaultGuard.DAL.SqlServer.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("VaultGuard.Models.SharedVaultItem", b =>
+                {
+                    b.HasOne("VaultGuard.Models.SharedVault", null)
+                        .WithMany("Items")
+                        .HasForeignKey("SharedVaultId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("VaultGuard.Models.SharedVaultMember", b =>
+                {
+                    b.HasOne("VaultGuard.Models.SharedVault", null)
+                        .WithMany("Members")
+                        .HasForeignKey("SharedVaultId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("VaultGuard.Models.SmsSettings", b =>
                 {
                     b.HasOne("VaultGuard.Models.ApplicationUser", "User")
@@ -2773,6 +2916,13 @@ namespace VaultGuard.DAL.SqlServer.Migrations
                     b.Navigation("SecureNoteItem");
 
                     b.Navigation("WiFiItem");
+                });
+
+            modelBuilder.Entity("VaultGuard.Models.SharedVault", b =>
+                {
+                    b.Navigation("Items");
+
+                    b.Navigation("Members");
                 });
 
             modelBuilder.Entity("VaultGuard.Models.Tenancy.Tenant", b =>

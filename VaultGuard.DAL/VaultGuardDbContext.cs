@@ -26,6 +26,9 @@ public class VaultGuardDbContext : IdentityDbContext<ApplicationUser, Applicatio
     public DbSet<CustomField> CustomFields { get; set; } = null!;
     public DbSet<ItemAttachment> ItemAttachments { get; set; } = null!;
     public DbSet<ItemVersion> ItemVersions { get; set; } = null!;
+    public DbSet<SharedVault> SharedVaults { get; set; } = null!;
+    public DbSet<SharedVaultMember> SharedVaultMembers { get; set; } = null!;
+    public DbSet<SharedVaultItem> SharedVaultItems { get; set; } = null!;
     public DbSet<Tag> Tags { get; set; } = null!;
     public DbSet<Category> Categories { get; set; } = null!;
     public DbSet<Collection> Collections { get; set; } = null!;
@@ -132,6 +135,27 @@ public class VaultGuardDbContext : IdentityDbContext<ApplicationUser, Applicatio
                   .WithMany()
                   .HasForeignKey(e => e.PasswordItemId)
                   .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // Shared vaults: members and shared item copies go with their share. No foreign key to the vault or users
+        // (the share is removed by the app when its vault is), which keeps SQL Server free of multiple cascade paths.
+        modelBuilder.Entity<SharedVault>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => e.VaultId);
+            entity.HasIndex(e => e.OwnerId);
+            entity.HasMany(e => e.Members).WithOne().HasForeignKey(m => m.SharedVaultId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasMany(e => e.Items).WithOne().HasForeignKey(i => i.SharedVaultId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<SharedVaultMember>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => e.UserId);
+        });
+        modelBuilder.Entity<SharedVaultItem>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => e.SourceItemId);
         });
 
         // Configure LoginItem

@@ -116,6 +116,41 @@ public sealed class EmergencyAccessService
         File.WriteAllText(KeysPath(userId), JsonSerializer.Serialize(keys));
     }
 
+    // ---------------------------------------------------------------- key pairs for other features (shared vaults)
+
+    /// <summary>The user's public key (SubjectPublicKeyInfo, base64) and its id, or null if they haven't unlocked since sharing arrived.</summary>
+    public (string KeyId, string PublicKey)? PublicKeyOf(string userId)
+    {
+        lock (Gate) return LoadKeys(userId) is { } k ? (k.KeyId, k.PublicKey) : null;
+    }
+
+    /// <summary>
+    /// Decrypts something wrapped for the user with <see cref="PublicKeyOf"/>: their private key is opened with their
+    /// own (unlocked) vault. Null if they have no key pair, it isn't <paramref name="keyId"/>, or it can't be opened.
+    /// </summary>
+    public byte[]? Unwrap(string userId, VaultCipher vault, string wrapped, string? keyId)
+    {
+        UserKeys? mine;
+        lock (Gate) mine = LoadKeys(userId);
+        if (mine == null || (keyId != null && mine.KeyId != keyId)) return null;
+        try
+        {
+            var sealedKey = $"{mine.PrivateKey.EncryptedPassword}|{mine.PrivateKey.Nonce}|{mine.PrivateKey.AuthenticationTag}";
+            using var rsa = RSA.Create();
+            rsa.ImportPkcs8PrivateKey(Convert.FromBase64String(vault.Decrypt(sealedKey)), out _);
+            return rsa.Decrypt(Convert.FromBase64String(wrapped), RSAEncryptionPadding.OaepSHA256);
+        }
+        catch (Exception ex) when (ex is CryptographicException or FormatException) { return null; }
+    }
+
+    /// <summary>Encrypts <paramref name="secret"/> for the holder of <paramref name="publicKey"/> (RSA-OAEP-SHA256).</summary>
+    public static string Wrap(string publicKey, byte[] secret)
+    {
+        using var rsa = RSA.Create();
+        rsa.ImportSubjectPublicKeyInfo(Convert.FromBase64String(publicKey), out _);
+        return Convert.ToBase64String(rsa.Encrypt(secret, RSAEncryptionPadding.OaepSHA256));
+    }
+
     // ---------------------------------------------------------------- grantor side
 
     public (EmergencyGrant? Grant, string? Error) AddContact(VaultGuardDbContext db, ApplicationUser grantor, string granteeEmail, int waitDays)
