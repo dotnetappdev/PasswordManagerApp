@@ -7,4 +7,7 @@ namespace VaultGuard.Components.Shared.Services;
 public interface IAttachmentOpener
 {
     Task OpenAsync(string fileName, string contentType, byte[] content);
+
+    /// <summary>Lets the user keep a file (e.g. an encrypted backup) somewhere of their choosing. Defaults to opening it.</summary>
+    Task SaveAsync(string fileName, string contentType, byte[] content) => OpenAsync(fileName, contentType, content);
 }

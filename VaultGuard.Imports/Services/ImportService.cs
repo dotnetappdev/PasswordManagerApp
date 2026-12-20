@@ -1,3 +1,4 @@
+using VaultGuard.Services.Backup;
 using Microsoft.Extensions.Configuration;
 using VaultGuard.Imports.Interfaces;
 using VaultGuard.Models;
@@ -152,6 +153,24 @@ public class ImportService : IImportService
             {
                 var result = await provider.ImportFromFileAsync(fileStream, fileName);
 
+            return await SaveAsync(result, userId, progress, sessionId);
+        }
+        catch (Exception ex)
+        {
+            var inner = ex.InnerException;
+            var chain = new System.Text.StringBuilder(ex.Message);
+            while (inner != null) { chain.Append(" → ").Append(inner.Message); inner = inner.InnerException; }
+            return new ImportResult
+            {
+                Success = false,
+                ErrorMessage = $"Import failed: {chain}"
+            };
+        }
+    }
+
+    /// <summary>Saves what a provider read: creates its collections, categories and tags, then each item (encrypted).</summary>
+    private async Task<ImportResult> SaveAsync(ImportResult result, string? userId, IProgress<int>? progress, string? sessionId)
+    {
             if (result.Success)
             {
                 // Create required collections first (attach to user if provided)
@@ -261,19 +280,65 @@ public class ImportService : IImportService
                 progress?.Report(100);
             }
 
-            return result;
-        }
-        catch (Exception ex)
+        return result;
+    }
+
+    /// <summary>
+    /// Imports a Vault Guard backup (.vgbackup) made with <see cref="EncryptedVaultBackup"/>: opens it with the backup
+    /// password, then saves the items like any other import (encrypted with this user's vault key).
+    /// </summary>
+    public async Task<ImportResult> ImportEncryptedBackupAsync(Stream fileStream, string password, string? userId = null, IProgress<int>? progress = null, string? sessionId = null)
+    {
+        try
         {
-            var inner = ex.InnerException;
-            var chain = new System.Text.StringBuilder(ex.Message);
-            while (inner != null) { chain.Append(" → ").Append(inner.Message); inner = inner.InnerException; }
-            return new ImportResult
-            {
-                Success = false,
-                ErrorMessage = $"Import failed: {chain}"
-            };
+            using var ms = new MemoryStream();
+            await fileStream.CopyToAsync(ms);
+            // Argon2 takes a moment: off the caller's thread, then back to it to save (its database context isn't thread-safe).
+            var bytes = ms.ToArray();
+            var contents = await Task.Run(() => EncryptedVaultBackup.Open(bytes, password));
+            return await SaveAsync(FromBackup(contents), userId, progress, sessionId);
         }
+        catch (EncryptedVaultBackup.WrongPasswordException ex) { return new ImportResult { Success = false, ErrorMessage = ex.Message }; }
+        catch (EncryptedVaultBackup.InvalidBackupException ex) { return new ImportResult { Success = false, ErrorMessage = ex.Message }; }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or FormatException)
+        { return new ImportResult { Success = false, ErrorMessage = "This isn't a Vault Guard backup file, or it is damaged." }; }
+    }
+
+    /// <summary>The backup's items as an import: collections and categories by name, with temporary ids that
+    /// <see cref="SaveAsync"/> maps onto existing or new ones.</summary>
+    public static ImportResult FromBackup(EncryptedVaultBackup.Contents contents)
+    {
+        var result = new ImportResult { Success = true };
+        var collections = new Dictionary<string, Collection>(StringComparer.OrdinalIgnoreCase);
+        var categories = new Dictionary<string, Category>(StringComparer.OrdinalIgnoreCase);
+        var tags = new Dictionary<string, Tag>(StringComparer.OrdinalIgnoreCase);
+        foreach (var b in contents.Items)
+        {
+            var item = b.Item;
+            if (item.SecureNoteItem is { } note && string.IsNullOrEmpty(note.Title)) note.Title = item.Title; // required column
+            var collectionName = string.IsNullOrWhiteSpace(b.Collection) ? "Imported" : b.Collection!;
+            if (!collections.TryGetValue(collectionName, out var collection))
+                collections[collectionName] = collection = new Collection { Id = collections.Count + 1, Name = collectionName, Color = "#2252DA" };
+            item.CollectionId = collection.Id;
+            if (!string.IsNullOrWhiteSpace(b.Category))
+            {
+                var key = collectionName + "\u0001" + b.Category;
+                if (!categories.TryGetValue(key, out var category))
+                    categories[key] = category = new Category { Id = categories.Count + 1, Name = b.Category!, CollectionId = collection.Id };
+                item.CategoryId = category.Id;
+            }
+            foreach (var name in b.Tags)
+            {
+                if (!tags.TryGetValue(name, out var tag)) tags[name] = tag = new Tag { Name = name };
+                item.Tags.Add(tag);
+            }
+            result.ImportedItems.Add(item);
+        }
+        result.RequiredCollections = collections.Values.ToList();
+        result.RequiredCategories = categories.Values.ToList();
+        result.RequiredTags = tags.Values.ToList();
+        result.TotalItemsProcessed = result.ImportedItems.Count;
+        return result;
     }
 
     private async Task<Dictionary<int, int>> EnsureCollectionsExistAsync(List<Collection> requiredCollections, string? userId = null)

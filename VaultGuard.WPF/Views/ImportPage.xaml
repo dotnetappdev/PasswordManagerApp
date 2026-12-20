@@ -33,6 +33,31 @@
                 </StackPanel>
             </Border>
             
+            <!-- Encrypted backup -->
+            <Border Style="{StaticResource ModernCardStyle}">
+                <StackPanel Margin="20">
+                    <TextBlock Text="Back up your vault"
+                              Style="{StaticResource ModernHeading3Style}"
+                              Margin="0,0,0,6"/>
+                    <TextBlock Text="Save every item to one file locked with a password you choose. Any Vault Guard app can restore it, on any computer or account: choose &quot;Vault Guard backup&quot; below. Unlike a CSV export, nothing in the file can be read without the password. File attachments and passkeys aren't included."
+                              Style="{StaticResource ModernCaptionStyle}"
+                              Foreground="{DynamicResource ModernTextSecondaryBrush}"
+                              TextWrapping="Wrap"
+                              Margin="0,0,0,12"/>
+                    <Button x:Name="SaveBackupButton"
+                           Style="{StaticResource ModernPrimaryButtonStyle}"
+                           HorizontalAlignment="Left"
+                           MinWidth="200"
+                           Height="40"
+                           Click="SaveBackupButton_Click">
+                        <StackPanel Orientation="Horizontal" Margin="4,0">
+                            <TextBlock Text="&#xE72E;" FontFamily="Segoe MDL2 Assets" FontSize="15" Margin="0,0,8,0" Foreground="White" VerticalAlignment="Center"/>
+                            <TextBlock Text="Save encrypted backup…" FontSize="14" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Border>
+
             <!-- Import Configuration -->
             <Border Style="{StaticResource ModernCardStyle}">
                 <StackPanel Margin="20">
@@ -86,6 +111,25 @@
                             </StackPanel>
                         </Button>
                     </Grid>
+
+                    <!-- Backup password (Vault Guard backups only) -->
+                    <StackPanel Visibility="{Binding IsBackupSelected, Converter={StaticResource BoolToVisibilityConverter}}" Margin="0,0,0,16">
+                        <TextBlock Text="Backup password"
+                                  Style="{StaticResource ModernCaptionStyle}"
+                                  FontWeight="SemiBold"
+                                  Margin="0,0,0,4"/>
+                        <PasswordBox x:Name="BackupPasswordBox"
+                                    MaxWidth="360"
+                                    HorizontalAlignment="Left"
+                                    MinWidth="280"
+                                    PasswordChanged="BackupPasswordBox_PasswordChanged"
+                                    ui:ControlHelper.PlaceholderText="The password the backup was saved with"/>
+                        <TextBlock Text="The items are added to this vault and encrypted with your vault key. Nothing already here is changed."
+                                  Style="{StaticResource ModernCaptionStyle}"
+                                  Foreground="{DynamicResource ModernTextSecondaryBrush}"
+                                  TextWrapping="Wrap"
+                                  Margin="0,6,0,0"/>
+                    </StackPanel>
 
                     <!-- Action Buttons -->
                     <StackPanel Orientation="Horizontal">

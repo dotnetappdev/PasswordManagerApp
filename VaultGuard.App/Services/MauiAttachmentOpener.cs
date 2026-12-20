@@ -21,6 +21,18 @@ public sealed class MauiAttachmentOpener : IAttachmentOpener
             Launcher.Default.OpenAsync(new OpenFileRequest(fileName, new ReadOnlyFile(path, contentType))));
     }
 
+    /// <summary>Hands the file to the system share sheet ("Save to Files", Drive, OneDrive, email...).</summary>
+    public async Task SaveAsync(string fileName, string contentType, byte[] content)
+    {
+        CleanUp();
+        var dir = Path.Combine(Folder, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, string.IsNullOrWhiteSpace(fileName) ? "file" : fileName);
+        await File.WriteAllBytesAsync(path, content);
+        await MainThread.InvokeOnMainThreadAsync(() =>
+            Share.Default.RequestAsync(new ShareFileRequest { Title = fileName, File = new ShareFile(path, contentType) }));
+    }
+
     /// <summary>Removes files left from earlier opens.</summary>
     public static void CleanUp()
     {

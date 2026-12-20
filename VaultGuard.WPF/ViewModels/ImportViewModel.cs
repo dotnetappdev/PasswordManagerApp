@@ -37,11 +37,26 @@ public class ImportViewModel : BaseViewModel
             "Safari CSV",
             "Dashlane CSV",
             "KeePass CSV",
-            "LastPass CSV"
+            "LastPass CSV",
+            BackupType
         };
 
         SelectedImportType = AvailableImportTypes.FirstOrDefault() ?? string.Empty;
     }
+
+    /// <summary>A password-protected backup made by Vault Guard itself (any app, any account).</summary>
+    public const string BackupType = "Vault Guard backup (.vgbackup)";
+
+    private string _backupPassword = string.Empty;
+
+    /// <summary>Set from the page's PasswordBox (never bound to the screen), cleared after each import.</summary>
+    public string BackupPassword
+    {
+        get => _backupPassword;
+        set { _backupPassword = value ?? string.Empty; UpdateCanImport(); }
+    }
+
+    public bool IsBackupSelected => SelectedImportType == BackupType;
 
     public string SelectedFilePath
     {
@@ -49,6 +64,8 @@ public class ImportViewModel : BaseViewModel
         set
         {
             SetProperty(ref _selectedFilePath, value);
+            if (string.Equals(Path.GetExtension(value ?? ""), VaultGuard.Services.Backup.EncryptedVaultBackup.FileExtension, StringComparison.OrdinalIgnoreCase))
+                SelectedImportType = BackupType;
             OnPropertyChanged(nameof(SelectedFileFormat));
             UpdateCanImport();
         }
@@ -84,6 +101,7 @@ public class ImportViewModel : BaseViewModel
         set
         {
             SetProperty(ref _selectedImportType, value);
+            OnPropertyChanged(nameof(IsBackupSelected));
             UpdateCanImport();
         }
     }
@@ -167,6 +185,7 @@ public class ImportViewModel : BaseViewModel
         CanImport = !string.IsNullOrWhiteSpace(SelectedFilePath) &&
                     !string.IsNullOrWhiteSpace(SelectedImportType) &&
                     File.Exists(SelectedFilePath) &&
+                    (!IsBackupSelected || BackupPassword.Length > 0) &&
                     !IsLoading;
     }
 
@@ -237,7 +256,15 @@ public class ImportViewModel : BaseViewModel
             }
             catch (Exception ex) { VaultGuard.Services.Logging.AppLogger.Error($"Failed to get vault session id", ex); }
 
-            var result = await _importService.ImportPasswordsAsync(providerName, fileStream, fileName, userId, progress, sessionId);
+            ImportResult result;
+            if (IsBackupSelected)
+            {
+                ImportStatus = "Opening the backup…";
+                var password = BackupPassword;
+                result = await _importService.ImportEncryptedBackupAsync(fileStream, password, userId, progress, sessionId);
+            }
+            else
+                result = await _importService.ImportPasswordsAsync(providerName, fileStream, fileName, userId, progress, sessionId);
 
             // Process results: one row per item from the import report (what carried over, what the file
             // didn't have, and what failed and why).

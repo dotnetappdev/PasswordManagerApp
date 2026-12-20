@@ -1,0 +1,144 @@
+@* Encrypted backup (web and phone/desktop app): save every item to one password-protected .vgbackup file, or
+   restore one into this vault. The same file opens in every Vault Guard app, on any account. *@
+@using Microsoft.Extensions.DependencyInjection
+@using VaultGuard.Services.Backup
+@using VaultGuard.Services.Services
+@using VaultGuard.Components.Shared.Services
+@inject IServiceProvider Services
+@inject IAuthService AuthService
+@inject IImportService ImportService
+@inject IPasswordRevealService RevealService
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+
+<MudPaper Class="pa-4 mb-4" Elevation="1">
+    <MudText Typo="Typo.h6">Encrypted backup</MudText>
+    <MudText Typo="Typo.body2" Class="mb-3" Style="color: var(--mud-palette-text-secondary)">
+        One file with every item, locked with a password you choose. Any Vault Guard app can restore it, on any
+        device or account. Unlike a CSV export, nothing in it can be read without the password. File attachments
+        and passkeys aren't included.
+    </MudText>
+
+    <MudTabs Elevation="0" Rounded="true" PanelClass="pt-3" @bind-ActivePanelIndex="_tab">
+        <MudTabPanel Text="Save a backup">
+            <MudGrid Spacing="2">
+                <MudItem xs="12" sm="6">
+                    <MudTextField @bind-Value="_newPassword" Label="Backup password" InputType="InputType.Password"
+                                  Variant="Variant.Outlined" Immediate="true" autocomplete="new-password"
+                                  HelperText="@($"At least {EncryptedVaultBackup.MinPasswordLength} characters. It can't be recovered.")" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudTextField @bind-Value="_confirmPassword" Label="Type it again" InputType="InputType.Password"
+                                  Variant="Variant.Outlined" Immediate="true" autocomplete="new-password" />
+                </MudItem>
+            </MudGrid>
+            <MudButton Class="mt-3" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Lock"
+                       Disabled="@(_busy || EncryptedVaultBackup.CheckPassword(_newPassword, _confirmPassword) != null)"
+                       OnClick="SaveAsync" data-testid="save-backup">
+                @(_busy ? "Saving…" : "Save encrypted backup")
+            </MudButton>
+        </MudTabPanel>
+        <MudTabPanel Text="Restore a backup">
+            <div class="d-flex align-center flex-wrap gap-2">
+                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.FileOpen" HtmlTag="label" for="vgbackupInput">
+                    Choose .vgbackup file
+                </MudButton>
+                <InputFile id="vgbackupInput" OnChange="OnFileChosen" accept=".vgbackup" style="display:none" />
+                @if (_file != null)
+                {
+                    <MudText Typo="Typo.body2">@_fileName</MudText>
+                }
+            </div>
+            <MudTextField Class="mt-3" @bind-Value="_restorePassword" Label="Backup password" InputType="InputType.Password"
+                          Variant="Variant.Outlined" Immediate="true" autocomplete="off" Style="max-width:360px" />
+            <MudText Typo="Typo.caption" Class="d-block mt-1">
+                The items are added to this vault and encrypted with your vault key. Nothing already here is changed.
+            </MudText>
+            <MudButton Class="mt-3" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Restore"
+                       Disabled="@(_busy || _file == null || string.IsNullOrEmpty(_restorePassword))"
+                       OnClick="RestoreAsync" data-testid="restore-backup">
+                @(_busy ? "Restoring…" : "Restore")
+            </MudButton>
+        </MudTabPanel>
+    </MudTabs>
+</MudPaper>
+
+@code {
+    /// <summary>Called after a restore that added items (e.g. to refresh a list).</summary>
+    [Parameter] public EventCallback<int> OnRestored { get; set; }
+
+    private const long MaxBackupBytes = 256L * 1024 * 1024;
+    private int _tab;
+    private bool _busy;
+    private string _newPassword = "", _confirmPassword = "", _restorePassword = "";
+    private byte[]? _file;
+    private string _fileName = "";
+    private IJSObjectReference? _js;
+
+    private async Task SaveAsync()
+    {
+        if (EncryptedVaultBackup.CheckPassword(_newPassword, _confirmPassword) is { } problem) { Snackbar.Add(problem, Severity.Warning); return; }
+        _busy = true;
+        try
+        {
+            // A context of its own: the opened (decrypted) items must never be saved back.
+            using var scope = Services.CreateScope();
+            var items = new VaultGuard.Services.PasswordItemService(scope.ServiceProvider.GetRequiredService<VaultGuard.DAL.VaultGuardDbContext>(),
+                Services.GetService<VaultGuard.Services.Security.ICurrentVaultUser>());
+            var written = await EncryptedVaultBackup.CreateFromVaultAsync(items,
+                item => LoginPasswordCrypto.DecryptIntoAsync(item, RevealService, JS), _newPassword, DateTime.UtcNow);
+            var name = EncryptedVaultBackup.SuggestedFileName(DateTime.Now);
+            if (Services.GetService(typeof(IAttachmentOpener)) is IAttachmentOpener opener)
+                await opener.SaveAsync(name, "application/octet-stream", written.File);
+            else
+            {
+                _js ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/VaultGuard.Components.Shared/js/attachments.js");
+                using var stream = new MemoryStream(written.File, writable: false);
+                using var streamRef = new DotNetStreamReference(stream);
+                await _js.InvokeVoidAsync("download", name, "application/octet-stream", streamRef);
+            }
+            _newPassword = _confirmPassword = "";
+            Snackbar.Add($"Backed up {written.Items} item{(written.Items == 1 ? "" : "s")} to {name}." +
+                         (written.Unreadable > 0 ? $" {written.Unreadable} couldn't be opened and were left out." : ""),
+                         written.Unreadable > 0 ? Severity.Warning : Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Couldn't save the backup: {ex.Message}", Severity.Error);
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task OnFileChosen(InputFileChangeEventArgs e)
+    {
+        _file = null;
+        try
+        {
+            using var ms = new MemoryStream();
+            await e.File.OpenReadStream(MaxBackupBytes).CopyToAsync(ms);
+            var bytes = ms.ToArray();
+            if (!EncryptedVaultBackup.LooksLikeBackup(bytes)) { Snackbar.Add("That isn't a Vault Guard backup file.", Severity.Warning); return; }
+            _file = bytes;
+            _fileName = e.File.Name;
+        }
+        catch (Exception ex) { Snackbar.Add($"Couldn't read the file: {ex.Message}", Severity.Error); }
+    }
+
+    private async Task RestoreAsync()
+    {
+        if (_file == null) return;
+        _busy = true;
+        try
+        {
+            var result = await ImportService.ImportEncryptedBackupAsync(new MemoryStream(_file), _restorePassword, AuthService.CurrentUser?.Id);
+            if (!result.Success) { Snackbar.Add(result.ErrorMessage ?? "The backup couldn't be restored.", Severity.Error); return; }
+            Snackbar.Add($"Restored {result.SuccessfulImports} item{(result.SuccessfulImports == 1 ? "" : "s")}" +
+                         (result.FailedImports > 0 ? $"; {result.FailedImports} couldn't be added." : "."),
+                         result.FailedImports > 0 ? Severity.Warning : Severity.Success);
+            _file = null; _fileName = ""; _restorePassword = "";
+            await OnRestored.InvokeAsync(result.SuccessfulImports);
+        }
+        catch (Exception ex) { Snackbar.Add($"Couldn't restore the backup: {ex.Message}", Severity.Error); }
+        finally { _busy = false; }
+    }
+}
